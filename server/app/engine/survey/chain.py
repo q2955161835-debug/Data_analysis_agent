@@ -28,14 +28,24 @@ def _load_dataframe(path: Path) -> pd.DataFrame:
     # （包括 .xls —— 该格式需要 xlrd，项目依赖（pyproject Tech Stack）未声明也未
     # 安装该包），确定性地落中文 ValueError（422），不依赖“大概率解析失败”这种
     # 押注在 pd.read_csv 对任意二进制内容行为上的不确定路径。
-    if path.suffix.lower() not in _SUPPORTED_SUFFIXES:
+    suffix = path.suffix.lower()
+    if suffix not in _SUPPORTED_SUFFIXES:
         raise ValueError("仅支持 .xlsx 与 .csv 文件")
-    if path.suffix.lower() == ".xlsx":
-        return pd.read_excel(path)
     try:
-        return pd.read_csv(path, encoding="utf-8-sig")
-    except UnicodeDecodeError:
-        return pd.read_csv(path, encoding="gbk")
+        if suffix == ".xlsx":
+            return pd.read_excel(path)
+        try:
+            return pd.read_csv(path, encoding="utf-8-sig")
+        except UnicodeDecodeError:
+            return pd.read_csv(path, encoding="gbk")
+    except (UnicodeDecodeError, pd.errors.ParserError, pd.errors.EmptyDataError) as exc:
+        # UnicodeDecodeError / ParserError / EmptyDataError 均是 ValueError 的
+        # 子类（pandas 内部如此设计），若不在此处拦截，会被 run_survey_analysis
+        # 的 `except ValueError: raise` 原样放行，绕过下面 `except Exception ->
+        # ValueError("无法解析数据文件")` 的中文翻译，把英文库内部消息经
+        # routers/analyses.py 的 detail=str(exc) 直接暴露给前端。utf-8-sig 解码
+        # 失败回退 gbk 后若仍解码失败，同样落在这个 try 内，一并覆盖。
+        raise ValueError("无法解析数据文件") from exc
 
 
 def _referenced_columns(params: SurveyAnalysisIn) -> list[str]:
@@ -116,9 +126,9 @@ def run_survey_analysis(db: Session, user: User, project: Project, params: Surve
 
     if len(params.likert_items) >= 2:
         try:
-            alpha = stats.cronbach_alpha(df[params.likert_items])
+            alpha = _safe_float(stats.cronbach_alpha(df[params.likert_items]))
             result["alpha"] = alpha
-            summary["alpha"] = float(alpha)
+            summary["alpha"] = alpha
         except Exception as exc:  # noqa: BLE001
             warnings.append(f"信度分析：{exc}")
 

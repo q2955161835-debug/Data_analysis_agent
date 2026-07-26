@@ -138,6 +138,22 @@ def test_alpha_judgment_text_by_threshold(tmp_path):
         assert f"{alpha:.3f}" in texts
 
 
+def test_alpha_nan_does_not_render_nan_or_judgment_text(tmp_path):
+    # cronbach_alpha 理论上不应产出 NaN，但 report 层不能信任上游一定已归一——
+    # 直接喂 NaN 验证 _add_alpha_section 自身有防御：不出现 "nan" 字样，
+    # 也不输出依赖具体数值的"良好/可接受/偏低"判断语。
+    out = tmp_path / "alpha_nan.docx"
+    build_survey_report({"alpha": float("nan")}, out, title="t")
+    doc = Document(str(out))
+    texts = " ".join(p.text for p in doc.paragraphs)
+
+    assert "nan" not in texts.lower()
+    assert "良好" not in texts
+    assert "可接受" not in texts
+    assert "偏低" not in texts
+    assert _headings(doc) == ["t", "1. 信度分析"]
+
+
 def test_p_value_below_threshold_rendered_as_less_than_with_stars(tmp_path):
     result = {
         "correlations": [

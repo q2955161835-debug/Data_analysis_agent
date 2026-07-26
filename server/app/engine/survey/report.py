@@ -97,8 +97,16 @@ def _add_profile_section(doc, profile: dict, index: int) -> None:
     add_three_line_table(doc, ["列名", "数据类型", "缺失值数"], rows)
 
 
-def _add_alpha_section(doc, alpha: float, index: int) -> None:
+def _add_alpha_section(doc, alpha: float | None, index: int) -> None:
     doc.add_heading(f"{index}. 信度分析", level=1)
+    # alpha 可能是 None（chain.py 已用 _safe_float 归一 NaN/inf），也可能是
+    # 直接构造 result 字典传入的裸 NaN（如手工构造的调用方）——report 层不能
+    # 信任上游一定已归一，此处再做一次防御，避免"信度{偏低/可接受/良好}"这类
+    # 依赖具体数值大小的判断语建立在无意义的 NaN 之上，也避免正文出现 "α = nan"。
+    alpha = _clean_float(alpha)
+    if alpha is None:
+        doc.add_paragraph("Cronbach's α 无法计算（数据不足或方差退化）。")
+        return
     if alpha >= 0.8:
         judgment = "良好"
     elif alpha >= 0.7:

@@ -113,6 +113,7 @@ def test_survey_analysis_missing_file_422(client):
     )
 
     assert resp.status_code == 422
+    assert resp.json()["detail"] == "文件不存在"
 
 
 def test_survey_analysis_xls_upload_returns_422_not_500(client):
@@ -158,6 +159,82 @@ def test_survey_analysis_corrupt_xlsx_upload_returns_422_parse_error(client):
                 "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             )
         },
+        headers=headers,
+    )
+    assert resp.status_code == 201
+
+    resp = client.post(
+        f"/api/projects/{pid}/analyses/survey",
+        json=_analysis_payload(filename),
+        headers=headers,
+    )
+
+    assert resp.status_code == 422
+    assert resp.json()["detail"] == "无法解析数据文件"
+
+
+def test_survey_analysis_empty_csv_upload_returns_422_parse_error(client):
+    # 空文件（0 字节）触发 pandas.errors.EmptyDataError（"No columns to parse
+    # from file"），是 ValueError 的子类：在旧实现下会被 run_survey_analysis 的
+    # `except ValueError: raise` 原样放行，绕过中文翻译分支，直接把英文库内部
+    # 消息经 routers/analyses.py 的 detail=str(exc) 暴露给前端。必须与损坏 .xlsx
+    # 用例得到同一句中文文案。
+    headers = auth_headers(client)
+    pid = _create_project(client, headers)
+    filename = "empty.csv"
+    resp = client.post(
+        f"/api/projects/{pid}/files",
+        files={"file": (filename, io.BytesIO(b""), "text/csv")},
+        headers=headers,
+    )
+    assert resp.status_code == 201
+
+    resp = client.post(
+        f"/api/projects/{pid}/analyses/survey",
+        json=_analysis_payload(filename),
+        headers=headers,
+    )
+
+    assert resp.status_code == 422
+    assert resp.json()["detail"] == "无法解析数据文件"
+
+
+def test_survey_analysis_binary_disguised_as_csv_returns_422_parse_error(client):
+    # 把二进制内容（此处借用真实 .xls 的 OLE2 文件头）改名为 .csv 上传：
+    # utf-8-sig 解码失败触发 UnicodeDecodeError，回退到 gbk 解码同样失败——两层
+    # 都抛的是 UnicodeDecodeError（ValueError 子类），必须统一落中文文案，不能
+    # 把 "'gbk' codec can't decode byte ..." 这类英文库内部消息透传给前端。
+    headers = auth_headers(client)
+    pid = _create_project(client, headers)
+    filename = "fake.csv"
+    binary_bytes = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + b"\x00" * 64
+    resp = client.post(
+        f"/api/projects/{pid}/files",
+        files={"file": (filename, io.BytesIO(binary_bytes), "text/csv")},
+        headers=headers,
+    )
+    assert resp.status_code == 201
+
+    resp = client.post(
+        f"/api/projects/{pid}/analyses/survey",
+        json=_analysis_payload(filename),
+        headers=headers,
+    )
+
+    assert resp.status_code == 422
+    assert resp.json()["detail"] == "无法解析数据文件"
+
+
+def test_survey_analysis_unclosed_quote_csv_returns_422_parse_error(client):
+    # 引号未闭合的 csv 触发 pandas.errors.ParserError（"Error tokenizing
+    # data..."），同样是 ValueError 子类，必须统一落中文文案。
+    headers = auth_headers(client)
+    pid = _create_project(client, headers)
+    filename = "unclosed_quote.csv"
+    bad_csv = b'q1,q2\n"1,2\n3,4\n'
+    resp = client.post(
+        f"/api/projects/{pid}/files",
+        files={"file": (filename, io.BytesIO(bad_csv), "text/csv")},
         headers=headers,
     )
     assert resp.status_code == 201
