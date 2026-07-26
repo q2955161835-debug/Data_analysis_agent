@@ -139,8 +139,15 @@ def _group_test_sentence(gt: dict) -> str:
     stat_str = f"{stat:.3f}" if stat is not None else "N/A"
     effect_str = f"{effect:.3f}" if effect is not None else "N/A"
     if gt.get("method") == "t 检验":
-        df = sum(ns) - 2
-        return f"独立样本 t 检验：t({df}) = {stat_str}，{_p_clause(p)}，{effect_name} = {effect_str}。"
+        # stats.group_test 在 Welch 检验（方差不齐）时自由度并非 n1+n2-2，而是
+        # scipy 给出的 Welch-Satterthwaite 值（通常为小数）；APA 规范要求 Welch t
+        # 报告其自身自由度。优先取条目自带的 df，仅在缺失时（如手工构造的旧结构
+        # 测试数据）退回合并方差自由度 n1+n2-2 以保持向后兼容。
+        df = _clean_float(gt.get("df"))
+        if df is None:
+            df = sum(ns) - 2
+        df_str = f"{df:.2f}" if not float(df).is_integer() else str(int(df))
+        return f"独立样本 t 检验：t({df_str}) = {stat_str}，{_p_clause(p)}，{effect_name} = {effect_str}。"
     k = len(ns)
     n_total = sum(ns)
     df1, df2 = k - 1, n_total - k

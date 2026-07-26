@@ -93,7 +93,13 @@ def group_test(df: pd.DataFrame, dv: str, group: str) -> dict:
 
     if len(samples) == 2:
         equal_var = math.isfinite(levene_p_value) and levene_p_value > 0.05
-        stat, p = scipy_stats.ttest_ind(samples[0], samples[1], equal_var=equal_var)
+        t_result = scipy_stats.ttest_ind(samples[0], samples[1], equal_var=equal_var)
+        stat, p = t_result.statistic, t_result.pvalue
+        # equal_var=True 时自由度为合并方差自由度 n1+n2-2（整数）；equal_var=False
+        # 时 scipy 返回 Welch-Satterthwaite 自由度（通常为小数）——两者都必须取
+        # scipy 结果对象自带的 .df，不能硬编码 n1+n2-2，否则 Welch 分支下报告
+        # 正文里的 t(df) 与 scipy 实际使用的自由度不一致，是错误的 APA 陈述。
+        df_value = t_result.df
         n1, n2 = len(samples[0]), len(samples[1])
         s1, s2 = samples[0].std(ddof=1), samples[1].std(ddof=1)
         denom = n1 + n2 - 2
@@ -112,6 +118,7 @@ def group_test(df: pd.DataFrame, dv: str, group: str) -> dict:
             "levene_p": _finite(levene_p_value),
             "stat": _finite(stat),
             "p": _finite(p),
+            "df": _finite(df_value),
             "effect_size": _finite(effect_size),
             "effect_name": "Cohen's d",
             "groups": group_stats,

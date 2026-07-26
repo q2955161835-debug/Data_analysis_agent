@@ -122,6 +122,51 @@ def test_group_test_two_groups_uses_t_test():
     assert {"name", "n", "mean", "std"} <= result["groups"][0].keys()
 
 
+def test_group_test_equal_variance_df_is_pooled_n_minus_2():
+    """方差齐性（levene_p>0.05）时走合并方差 t 检验，df 应为 scipy 给出的
+    n1+n2-2（整数值）。"""
+    from app.engine.survey.stats import group_test
+
+    rng = np.random.default_rng(4)
+    n = 100
+    df = pd.DataFrame({
+        "score": np.concatenate([rng.normal(0, 1, n), rng.normal(3, 1, n)]),
+        "grp": ["A"] * n + ["B"] * n,
+    })
+
+    result = group_test(df, "score", "grp")
+
+    assert result["levene_p"] > 0.05
+    assert result["df"] == n + n - 2
+
+
+def test_group_test_welch_df_matches_scipy_not_pooled_n_minus_2():
+    """方差不齐（levene_p<=0.05）时 stats.group_test 内部走 Welch t 检验
+    （equal_var=False），其自由度是 Welch-Satterthwaite 值而非 n1+n2-2；
+    group_test 返回的 df 必须是 scipy 实际使用的那个值，否则报告层的
+    APA 结论句会写出与检验本身不符的自由度。"""
+    from scipy import stats as scipy_stats
+
+    from app.engine.survey.stats import group_test
+
+    rng = np.random.default_rng(42)
+    n = 30
+    a = rng.normal(0, 1, n)
+    b = rng.normal(0, 20, n)
+    df_in = pd.DataFrame({
+        "score": np.concatenate([a, b]),
+        "grp": ["A"] * n + ["B"] * n,
+    })
+
+    result = group_test(df_in, "score", "grp")
+    expected = scipy_stats.ttest_ind(a, b, equal_var=False)
+
+    assert result["levene_p"] <= 0.05  # 确认确实走 Welch 分支
+    assert result["df"] == pytest.approx(float(expected.df))
+    # 关键回归点：Welch df 不等于合并方差公式 n1+n2-2
+    assert result["df"] != n + n - 2
+
+
 def test_group_test_three_groups_uses_anova():
     from app.engine.survey.stats import group_test
 

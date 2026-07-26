@@ -3,7 +3,7 @@ import pandas as pd
 from docx import Document
 
 from app.engine.survey import stats
-from app.engine.survey.report import add_three_line_table, build_survey_report
+from app.engine.survey.report import _group_test_sentence, add_three_line_table, build_survey_report
 
 _HEADING_STYLES = {"Title", "Heading 1"}
 
@@ -181,6 +181,45 @@ def test_group_test_none_values_render_as_empty_not_crash(tmp_path):
 
     table = doc.tables[0]
     assert table.rows[2].cells[3].text == ""  # B 组 std 为 None
+
+
+def test_group_test_sentence_uses_welch_df_when_variances_unequal():
+    """方差不齐场景（levene_p<=0.05）下，stats.group_test 已随 t 检验一并返回
+    Welch 实际自由度（非整数）；报告结论句必须原样使用该值，而不是重新按
+    合并方差公式 n1+n2-2 计算——否则句子里的 df 与检验本身用的 df 对不上，
+    是错误的 APA 陈述。"""
+    rng = np.random.default_rng(42)
+    n = 30
+    a = rng.normal(0, 1, n)
+    b = rng.normal(0, 20, n)
+    df_in = pd.DataFrame({"score": np.concatenate([a, b]), "grp": ["A"] * n + ["B"] * n})
+
+    gt = stats.group_test(df_in, "score", "grp")
+    assert gt["levene_p"] <= 0.05  # 确认走 Welch 分支
+    assert gt["df"] != n + n - 2  # Welch df 不是合并方差自由度
+
+    sentence = _group_test_sentence({"label": "grp", **gt})
+
+    assert f"t({n + n - 2})" not in sentence  # 不能仍然写出错误的合并方差自由度
+    assert f"t({gt['df']:.2f})" in sentence
+
+
+def test_group_test_sentence_falls_back_to_pooled_df_when_df_key_absent():
+    """向后兼容：手工构造、不含 df 键的旧结构 group_test 结果（如既有的
+    test_group_test_none_values_render_as_empty_not_crash 用例）仍应退回
+    合并方差自由度 n1+n2-2，而不是报错或输出空自由度。"""
+    gt = {
+        "method": "t 检验",
+        "stat": 1.5,
+        "p": 0.1,
+        "effect_size": 0.3,
+        "effect_name": "Cohen's d",
+        "groups": [{"name": "A", "n": 30, "mean": 1.0, "std": 1.0}, {"name": "B", "n": 30, "mean": 2.0, "std": 1.0}],
+    }
+
+    sentence = _group_test_sentence(gt)
+
+    assert "t(58)" in sentence
 
 
 def test_regression_section_reports_r2(tmp_path):
