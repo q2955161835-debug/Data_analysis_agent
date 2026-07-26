@@ -31,3 +31,22 @@ def test_login_wrong_password_401(client):
     register(client)
     resp = client.post("/api/auth/login", json={"email": "a@test.com", "password": "nope"})
     assert resp.status_code == 401
+
+
+def auth_headers(client, email="a@test.com"):
+    body = register(client, email=email).json()
+    return {"Authorization": f"Bearer {body['access_token']}"}
+
+
+def test_me_requires_token(client):
+    assert client.get("/api/me").status_code == 401
+
+
+def test_me_returns_current_user(client):
+    resp = client.get("/api/me", headers=auth_headers(client))
+    assert resp.status_code == 200
+    assert resp.json()["email"] == "a@test.com"
+
+
+def test_me_bad_token_401(client):
+    assert client.get("/api/me", headers={"Authorization": "Bearer garbage"}).status_code == 401

@@ -20,10 +20,10 @@ def create_app() -> FastAPI:
     def health() -> dict:
         return {"status": "ok"}
 
-    from app.routers import auth  # me, projects 待 Task 7-9 解开
+    from app.routers import auth, me  # projects 待 Task 9 解开
 
     application.include_router(auth.router, prefix="/api")
-    # application.include_router(me.router, prefix="/api")
+    application.include_router(me.router, prefix="/api")
     # application.include_router(projects.router, prefix="/api")
     return application
 
