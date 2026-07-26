@@ -183,6 +183,25 @@ def test_group_test_constant_dv_returns_none_not_nan_for_levene_and_p():
     json.dumps(result, allow_nan=False)
 
 
+def test_group_test_constant_groups_different_means_effect_size_is_none():
+    """两组均为常量但均值不同（完全分离）：pooled_std 为 0 而均值差非 0，
+    Cohen's d 分母为 0、未定义，须返回 None——不能报 0.0，否则与同一响应里
+    可能极显著的 p 值自相矛盾（'差异显著' 却 '效应量为 0'）。"""
+    import json
+
+    from app.engine.survey.stats import group_test
+
+    df = pd.DataFrame({
+        "score": [1, 1, 1, 5, 5, 5],
+        "grp": ["A", "A", "A", "B", "B", "B"],
+    })
+
+    result = group_test(df, "score", "grp")
+
+    assert result["effect_size"] is None
+    json.dumps(result, allow_nan=False)
+
+
 def test_normality_too_few_samples_returns_none_not_nan():
     import json
 
@@ -267,3 +286,60 @@ def test_ols_regression_multi_iv_computes_vif_via_variance_inflation_factor():
     # 共线自变量的 VIF 应明显大于独立自变量情形（单自变量场景硬编码为 1.0）
     assert coef_map["x1"]["vif"] > 3.0
     assert coef_map["x2"]["vif"] > 3.0
+
+
+def test_ols_regression_perfectly_collinear_ivs_vif_infinite_returns_none():
+    """完全共线自变量（x2 = 2*x1）：VIF 理论上为 inf，须归一为 None 而非
+    NaN/inf 泄漏——问卷场景里重复题项/总分列与分项列同时入模很常见。"""
+    import json
+
+    from app.engine.survey.stats import ols_regression
+
+    rng = np.random.default_rng(9)
+    x1 = rng.normal(0, 1, 100)
+    y = 2 * x1 + rng.normal(0, 0.5, 100)
+    df = pd.DataFrame({"x1": x1, "x2": 2 * x1, "y": y})
+
+    result = ols_regression(df, "y", ["x1", "x2"])
+
+    coef_map = {c["name"]: c for c in result["coefs"]}
+    assert coef_map["x1"]["vif"] is None
+    assert coef_map["x2"]["vif"] is None
+    json.dumps(result, allow_nan=False)
+
+
+def test_ols_regression_constant_iv_f_p_nan_returns_none():
+    """常量自变量列（整列同答）：与常数项完全共线，f 检验的 p 值未定义（NaN），
+    须归一为 None。"""
+    import json
+
+    from app.engine.survey.stats import ols_regression
+
+    rng = np.random.default_rng(10)
+    df = pd.DataFrame({
+        "x1": [7.0] * 50,
+        "y": rng.normal(0, 1, 50),
+    })
+
+    result = ols_regression(df, "y", ["x1"])
+
+    assert result["f_p"] is None
+    json.dumps(result, allow_nan=False)
+
+
+def test_ols_regression_saturated_model_returns_none_not_nan():
+    """样本量等于参数个数（饱和模型）：adj_r2/se/p 等均未定义，须归一为 None
+    而非 NaN/inf，否则 json.dumps(allow_nan=False) 会在响应序列化阶段抛异常。"""
+    import json
+
+    from app.engine.survey.stats import ols_regression
+
+    df = pd.DataFrame({"x": [1.0, 2.0], "y": [2.0, 4.0]})
+
+    result = ols_regression(df, "y", ["x"])
+
+    assert result["adj_r2"] is None
+    coef_x = next(c for c in result["coefs"] if c["name"] == "x")
+    assert coef_x["se"] is None
+    assert coef_x["p"] is None
+    json.dumps(result, allow_nan=False)

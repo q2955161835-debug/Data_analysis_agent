@@ -101,7 +101,10 @@ def group_test(df: pd.DataFrame, dv: str, group: str) -> dict:
         if not math.isfinite(pooled_std):
             effect_size = float("nan")
         elif pooled_std == 0:
-            effect_size = 0.0
+            # 两组标准差合并为 0（组内无波动）时，Cohen's d 只有在均值也相等时才是
+            # 良定义的 0；均值不同则效应量未定义（分母为 0），不能报 0.0——那会与
+            # 同一响应里可能极显著的 p 值自相矛盾（"差异显著" 却 "效应量为 0"）。
+            effect_size = 0.0 if samples[0].mean() == samples[1].mean() else float("nan")
         else:
             effect_size = (samples[0].mean() - samples[1].mean()) / pooled_std
         return {
@@ -161,19 +164,19 @@ def ols_regression(df: pd.DataFrame, dv: str, ivs: list[str]) -> dict:
     coefs = [
         {
             "name": name,
-            "coef": float(model.params[name]),
-            "se": float(model.bse[name]),
-            "t": float(model.tvalues[name]),
-            "p": float(model.pvalues[name]),
-            "vif": None if name == "const" else float(vifs.get(name, 1.0)),
+            "coef": _finite(model.params[name]),
+            "se": _finite(model.bse[name]),
+            "t": _finite(model.tvalues[name]),
+            "p": _finite(model.pvalues[name]),
+            "vif": None if name == "const" else _finite(vifs.get(name, 1.0)),
         }
         for name in x.columns
     ]
 
     return {
         "n": int(model.nobs),
-        "r2": float(model.rsquared),
-        "adj_r2": float(model.rsquared_adj),
-        "f_p": float(model.f_pvalue),
+        "r2": _finite(model.rsquared),
+        "adj_r2": _finite(model.rsquared_adj),
+        "f_p": _finite(model.f_pvalue),
         "coefs": coefs,
     }
