@@ -43,3 +43,19 @@ class UsageOut(BaseModel):
     llm_tokens_budget: int
     sandbox_seconds_used: int
     sandbox_seconds_budget: int
+
+
+class ModelConfigIn(BaseModel):
+    provider: str
+    model: str
+    api_key: str = ""
+    api_base: str = ""
+
+
+class ModelConfigOut(BaseModel):
+    role: str
+    provider: str
+    model: str
+    api_base: str
+    has_api_key: bool
+    source: str  # "user" | "platform"
