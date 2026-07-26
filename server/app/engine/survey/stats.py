@@ -9,6 +9,14 @@ from scipy import stats as scipy_stats
 from statsmodels.stats.outliers_influence import variance_inflation_factor
 
 
+def _finite(value: float) -> float | None:
+    """将 NaN/inf 归一为 None，避免退化输入（单人分组、常量列、n<3 等）产生的
+    非有限浮点数泄漏到返回 dict——下游 JSON 序列化（json.dumps allow_nan=False）
+    遇到 NaN/inf 会直接抛异常导致响应 500。"""
+    v = float(value)
+    return v if math.isfinite(v) else None
+
+
 def cronbach_alpha(items: pd.DataFrame) -> float:
     data = items.dropna()
     k = data.shape[1]
@@ -60,7 +68,9 @@ def normality(series: pd.Series) -> dict:
         idx = rng.choice(len(data), size=5000, replace=False)
         data = data[idx]
     stat, p = scipy_stats.shapiro(data)
-    return {"stat": float(stat), "p": float(p), "normal": bool(p > 0.05)}
+    p_value = float(p)
+    normal = bool(p_value > 0.05) if math.isfinite(p_value) else False
+    return {"stat": _finite(stat), "p": _finite(p_value), "normal": normal}
 
 
 def group_test(df: pd.DataFrame, dv: str, group: str) -> dict:
@@ -74,25 +84,32 @@ def group_test(df: pd.DataFrame, dv: str, group: str) -> dict:
             "name": str(name),
             "n": int(len(sample)),
             "mean": float(sample.mean()),
-            "std": float(sample.std(ddof=1)),
+            "std": _finite(sample.std(ddof=1)),
         }
         for name, sample in zip(names, samples)
     ]
     levene_stat, levene_p = scipy_stats.levene(*samples)
+    levene_p_value = float(levene_p)
 
     if len(samples) == 2:
-        equal_var = levene_p > 0.05
+        equal_var = math.isfinite(levene_p_value) and levene_p_value > 0.05
         stat, p = scipy_stats.ttest_ind(samples[0], samples[1], equal_var=equal_var)
         n1, n2 = len(samples[0]), len(samples[1])
         s1, s2 = samples[0].std(ddof=1), samples[1].std(ddof=1)
-        pooled_std = math.sqrt(((n1 - 1) * s1**2 + (n2 - 1) * s2**2) / (n1 + n2 - 2))
-        effect_size = (samples[0].mean() - samples[1].mean()) / pooled_std if pooled_std else 0.0
+        denom = n1 + n2 - 2
+        pooled_std = math.sqrt(((n1 - 1) * s1**2 + (n2 - 1) * s2**2) / denom) if denom > 0 else float("nan")
+        if not math.isfinite(pooled_std):
+            effect_size = float("nan")
+        elif pooled_std == 0:
+            effect_size = 0.0
+        else:
+            effect_size = (samples[0].mean() - samples[1].mean()) / pooled_std
         return {
             "method": "t 检验",
-            "levene_p": float(levene_p),
-            "stat": float(stat),
-            "p": float(p),
-            "effect_size": float(effect_size),
+            "levene_p": _finite(levene_p_value),
+            "stat": _finite(stat),
+            "p": _finite(p),
+            "effect_size": _finite(effect_size),
             "effect_name": "Cohen's d",
             "groups": group_stats,
         }
@@ -104,10 +121,10 @@ def group_test(df: pd.DataFrame, dv: str, group: str) -> dict:
     eta_sq = ss_between / ss_total if ss_total else 0.0
     return {
         "method": "ANOVA",
-        "levene_p": float(levene_p),
-        "stat": float(stat),
-        "p": float(p),
-        "effect_size": float(eta_sq),
+        "levene_p": _finite(levene_p_value),
+        "stat": _finite(stat),
+        "p": _finite(p),
+        "effect_size": _finite(eta_sq),
         "effect_name": "eta²",
         "groups": group_stats,
     }
@@ -121,7 +138,7 @@ def correlations(df: pd.DataFrame, cols: list[str]) -> list[dict]:
             x, y = cols[i], cols[j]
             pair = df[[x, y]].dropna()
             r, p = scipy_stats.pearsonr(pair[x], pair[y])
-            result.append({"x": x, "y": y, "r": float(r), "p": float(p)})
+            result.append({"x": x, "y": y, "r": _finite(r), "p": _finite(p)})
     return result
 
 

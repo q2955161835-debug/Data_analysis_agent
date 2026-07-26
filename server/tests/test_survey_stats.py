@@ -79,14 +79,28 @@ def test_normality_true_for_normal_sample():
 
 
 def test_normality_samples_when_over_5000():
+    from scipy import stats as scipy_stats
+
     from app.engine.survey.stats import normality
 
     rng = np.random.default_rng(3)
     series = pd.Series(rng.normal(0, 1, 6000))
 
-    result = normality(series)
+    result_a = normality(series)
+    result_b = normality(series)
 
-    assert "stat" in result and "p" in result
+    # 固定种子（42）抽样：重复调用结果完全可复现
+    assert result_a == result_b
+
+    # 结果与"用种子 42 抽样 5000 条后 shapiro"完全一致——证明抽样确实按预期发生
+    expected_idx = np.random.default_rng(42).choice(len(series), size=5000, replace=False)
+    expected_stat, expected_p = scipy_stats.shapiro(series.to_numpy()[expected_idx])
+    assert result_a["stat"] == pytest.approx(float(expected_stat))
+    assert result_a["p"] == pytest.approx(float(expected_p))
+
+    # 且与直接对全量 6000 条跑 shapiro 的结果不同——证明确实发生了抽样而非原样透传
+    full_stat, full_p = scipy_stats.shapiro(series.to_numpy())
+    assert (result_a["stat"], result_a["p"]) != (float(full_stat), float(full_p))
 
 
 def test_group_test_two_groups_uses_t_test():
@@ -130,6 +144,58 @@ def test_group_test_three_groups_uses_anova():
     assert len(result["groups"]) == 3
 
 
+def test_group_test_single_member_group_returns_none_not_nan():
+    """退化输入（某分组仅 1 人）下 std/effect_size 本应是未定义值；必须归一为
+    None 而非 NaN——starlette 的 JSONResponse 用 json.dumps(allow_nan=False)，
+    NaN 会让整条链路的响应在序列化阶段崩成 500。"""
+    import json
+
+    from app.engine.survey.stats import group_test
+
+    df = pd.DataFrame({"score": [1, 2, 3, 9], "grp": ["A", "A", "A", "B"]})
+
+    result = group_test(df, "score", "grp")
+
+    single_member = next(g for g in result["groups"] if g["name"] == "B")
+    assert single_member["std"] is None
+    assert result["effect_size"] is None
+    json.dumps(result, allow_nan=False)  # 不应抛异常
+
+
+def test_group_test_constant_dv_returns_none_not_nan_for_levene_and_p():
+    """整列同答（方差为 0）时 levene/t 检验统计量未定义，须归一为 None。"""
+    import json
+
+    from app.engine.survey.stats import group_test
+
+    df = pd.DataFrame({
+        "score": [5, 5, 5, 5, 5, 5],
+        "grp": ["A", "A", "A", "B", "B", "B"],
+    })
+
+    result = group_test(df, "score", "grp")
+
+    assert result["levene_p"] is None
+    assert result["stat"] is None
+    assert result["p"] is None
+    # 两组均为常量且均值相等（差为 0）——effect_size 是良定义的 0.0，不应被误伤为 None
+    assert result["effect_size"] == 0.0
+    json.dumps(result, allow_nan=False)
+
+
+def test_normality_too_few_samples_returns_none_not_nan():
+    import json
+
+    from app.engine.survey.stats import normality
+
+    result = normality(pd.Series([1.0, 2.0]))
+
+    assert result["stat"] is None
+    assert result["p"] is None
+    assert result["normal"] is False
+    json.dumps(result, allow_nan=False)
+
+
 def test_correlations_pairwise():
     from app.engine.survey.stats import correlations
 
@@ -150,6 +216,21 @@ def test_correlations_pairwise():
     assert {"x", "y", "r", "p"} <= pair_ab.keys()
 
 
+def test_correlations_constant_column_returns_none_not_nan():
+    """常量列的相关系数未定义（分母为 0），须归一为 None 而非 NaN。"""
+    import json
+
+    from app.engine.survey.stats import correlations
+
+    df = pd.DataFrame({"a": [1, 1, 1, 1, 1], "b": [1, 2, 3, 4, 5]})
+
+    result = correlations(df, ["a", "b"])
+
+    assert result[0]["r"] is None
+    assert result[0]["p"] is None
+    json.dumps(result, allow_nan=False)
+
+
 def test_ols_regression_recovers_known_slope():
     from app.engine.survey.stats import ols_regression
 
@@ -166,3 +247,23 @@ def test_ols_regression_recovers_known_slope():
     assert abs(coef_x["coef"] - 2) < 0.3
     assert coef_x["vif"] == 1.0
     assert "adj_r2" in result and "f_p" in result
+
+
+def test_ols_regression_multi_iv_computes_vif_via_variance_inflation_factor():
+    """计划 Task 4 的端到端用例走的是 ivs=['q1','q2'] 两自变量路径，
+    需覆盖 variance_inflation_factor 分支（而非单自变量硬编码 1.0 的 else 分支）。"""
+    from app.engine.survey.stats import ols_regression
+
+    rng = np.random.default_rng(8)
+    x1 = rng.normal(0, 1, 300)
+    x2 = 0.9 * x1 + rng.normal(0, 0.2, 300)  # 与 x1 强共线
+    y = 2 * x1 + x2 + rng.normal(0, 0.5, 300)
+    df = pd.DataFrame({"x1": x1, "x2": x2, "y": y})
+
+    result = ols_regression(df, "y", ["x1", "x2"])
+
+    coef_map = {c["name"]: c for c in result["coefs"]}
+    assert coef_map["const"]["vif"] is None
+    # 共线自变量的 VIF 应明显大于独立自变量情形（单自变量场景硬编码为 1.0）
+    assert coef_map["x1"]["vif"] > 3.0
+    assert coef_map["x2"]["vif"] > 3.0
