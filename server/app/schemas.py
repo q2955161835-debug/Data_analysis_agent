@@ -39,6 +39,27 @@ class ProjectOut(BaseModel):
     status: str
 
 
+class FileOut(BaseModel):
+    filename: str
+    size: int
+
+
+class ExecuteIn(BaseModel):
+    code: str = Field(min_length=1, max_length=20000)
+    timeout: float = Field(default=30, gt=0, le=120)
+
+
+class ExecutionOut(BaseModel):
+    id: int
+    code: str
+    stdout: str
+    stderr: str
+    images: list[str]
+    status: str
+    duration_ms: int
+    created_at: datetime
+
+
 class UsageOut(BaseModel):
     plan_code: str
     llm_tokens_used: int
