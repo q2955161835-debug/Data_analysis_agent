@@ -47,9 +47,9 @@ class UsageOut(BaseModel):
 
 class ModelConfigIn(BaseModel):
     provider: str
-    model: str
-    api_key: str = ""
-    api_base: str = ""
+    model: str = Field(max_length=100)
+    api_key: str = Field(default="", max_length=300)
+    api_base: str = Field(default="", max_length=300)
 
 
 class ModelConfigOut(BaseModel):

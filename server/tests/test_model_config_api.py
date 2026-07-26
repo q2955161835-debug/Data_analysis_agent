@@ -45,6 +45,44 @@ def test_put_sets_user_source_and_hides_key(client):
         assert cfg.api_key_encrypted != ""
 
 
+def test_put_empty_key_preserves_existing_key(client):
+    headers = auth_headers(client)
+    client.put(
+        "/api/me/model-config/chat",
+        headers=headers,
+        json={"provider": "fake", "model": "fake-custom", "api_key": "sk-keep-me"},
+    )
+
+    # 第二次 PUT 不带 api_key（空串），原 key 应保留而非被清空
+    resp = client.put(
+        "/api/me/model-config/chat",
+        headers=headers,
+        json={"provider": "fake", "model": "fake-custom-2", "api_base": "https://y"},
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["has_api_key"] is True
+    assert body["model"] == "fake-custom-2"
+
+    from app.core import crypto
+    from app.core.db import SessionLocal
+    from app.models.modelconf import ModelConfig
+
+    with SessionLocal() as db:
+        cfg = db.query(ModelConfig).filter_by(role="chat").one()
+        assert crypto.decrypt(cfg.api_key_encrypted) == "sk-keep-me"
+
+
+def test_put_api_key_too_long_422(client):
+    headers = auth_headers(client)
+    resp = client.put(
+        "/api/me/model-config/chat",
+        headers=headers,
+        json={"provider": "fake", "model": "x", "api_key": "a" * 301},
+    )
+    assert resp.status_code == 422
+
+
 def test_put_invalid_role_422(client):
     headers = auth_headers(client)
     resp = client.put(
