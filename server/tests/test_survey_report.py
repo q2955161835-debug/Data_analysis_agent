@@ -3,7 +3,7 @@ import pandas as pd
 from docx import Document
 
 from app.engine.survey import stats
-from app.engine.survey.report import _group_test_sentence, add_three_line_table, build_survey_report
+from app.engine.survey.report import _group_test_sentence, _xml_safe, add_three_line_table, build_survey_report
 
 _HEADING_STYLES = {"Title", "Heading 1"}
 
@@ -258,6 +258,42 @@ def test_section_numbering_is_contiguous_when_optional_sections_missing(tmp_path
         "2. 描述性统计",
         "3. 相关分析",
     ]
+
+
+def test_xml_safe_strips_noncharacters_and_lone_surrogates():
+    """_xml_safe 必须按 XML 1.0 合法字符正向白名单过滤，而不是黑名单枚举——
+    黑名单枚举在这条链路上已经漏过：control chars（已修）、0xFFFE/0xFFFF 非
+    字符、0xD800-0xDFFF 孤立代理区（UnicodeEncodeError 是 ValueError 子类，
+    同样会被路由层 str(exc) 泄漏英文）。正向白名单一次性覆盖三类问题字符。"""
+    # 非字符 U+FFFE / U+FFFF：合法 UTF-8 字节序列，能正常通过 CSV 读取/后缀
+    # 白名单/缺失列检查，只有写入 XML 时才会暴露问题。用 chr() 显式构造，
+    # 避免源文件里出现不可见的非字符字面量。
+    assert _xml_safe(f"好{chr(0xFFFE)}的{chr(0xFFFF)}结果") == "好的结果"
+
+    # 孤立代理 U+D83D：浏览器 JSON.stringify 对半个 emoji 按 ES2019 规则转义
+    # 发出后，Python 端 json.loads 会还原出这样一个孤立代理码点。
+    assert _xml_safe("\ud83d满意度报告") == "满意度报告"
+    # 整个代理区 D800-DFFF 逐一验证，避免只测边界值漏掉中段。
+    for cp in (0xD800, 0xD9AB, 0xDBFF, 0xDC00, 0xDEAD, 0xDFFF):
+        assert _xml_safe(chr(cp)) == ""
+
+    # 0x00-0x1F 控制字符（tab/LF/CR 除外）——既有黑名单实现覆盖的场景，正向
+    # 白名单必须继续覆盖，不能因为改写而回归。
+    assert _xml_safe("报告\x0b标题\x0c含\x01控制字符\x1f") == "报告标题含控制字符"
+    assert _xml_safe("\x00") == ""
+
+    # 必须保留：tab/LF/CR 是 XML 合法字符。
+    assert _xml_safe("a\tb\nc\rd") == "a\tb\nc\rd"
+    # 必须保留：中文、边界值 U+D7FF（代理区下界前一个码点）、
+    # U+E000（代理区上界后一个码点）、U+FFFD（替换字符，非字符区间下界前一个）。
+    assert _xml_safe("中文") == "中文"
+    assert _xml_safe(chr(0xD7FF)) == chr(0xD7FF)
+    assert _xml_safe(chr(0xE000)) == chr(0xE000)
+    assert _xml_safe(chr(0xFFFD)) == chr(0xFFFD)
+    # 必须保留：完整 emoji（增补平面 U+1F600），在 Python 中是单个码点，
+    # 不同于 JS 的 UTF-16 代理对拆分表示。
+    assert _xml_safe("\U0001F600") == "\U0001F600"
+    assert _xml_safe(chr(0x10FFFF)) == chr(0x10FFFF)
 
 
 def test_control_characters_in_title_and_table_do_not_raise_and_are_stripped(tmp_path):

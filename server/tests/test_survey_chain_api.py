@@ -1,9 +1,11 @@
 """问卷分析链路端到端测试：种子数据 → 上传 → POST /analyses/survey → 校验摘要与交付物下载。"""
 
 import io
+import json
 
 import numpy as np
 import pandas as pd
+from docx import Document
 
 from tests.test_auth import auth_headers
 
@@ -57,6 +59,32 @@ def _analysis_payload(filename: str) -> dict:
         "ivs": ["q1", "q2"],
         "group_cols": ["gender"],
     }
+
+
+def _post_json_with_lone_surrogate(client, url, payload, headers):
+    # httpx TestClient 的 json= 参数内部用 ensure_ascii=False 序列化后直接
+    # .encode("utf-8")，孤立代理码点在这一步就会本地抛 UnicodeEncodeError，
+    # 根本发不出请求——这不是真实场景：真实浏览器 fetch()/JSON.stringify()
+    # 对孤立代理按 ES2019 规则转义为 \uXXXX 转义序列后发送（转义后是纯 ASCII，
+    # 编码不会失败），服务端 json.loads 收到转义序列后还原出孤立代理码点。
+    # 要如实复现"请求体含孤立代理"这个场景，必须绕开 httpx 的 json= 参数，
+    # 自己按 ensure_ascii=True 序列化、以原始字节发送，模拟真实浏览器请求。
+    body = json.dumps(payload, ensure_ascii=True).encode("utf-8")
+    return client.post(url, content=body, headers={**headers, "Content-Type": "application/json"})
+
+
+def _download_docx(client, headers, pid: int, deliverable_id: int) -> Document:
+    dl = client.get(f"/api/projects/{pid}/deliverables/{deliverable_id}/download", headers=headers)
+    assert dl.status_code == 200
+    assert dl.content[:2] == b"PK"
+    return Document(io.BytesIO(dl.content))
+
+
+def _assert_alpha_unavailable_in_report(doc: Document) -> None:
+    headings = [p.text for p in doc.paragraphs if p.style.name in ("Title", "Heading 1")]
+    assert any("信度分析" in h for h in headings)
+    texts = " ".join(p.text for p in doc.paragraphs)
+    assert "无法计算" in texts
 
 
 def test_survey_analysis_end_to_end_creates_report_and_increments_version(client):
@@ -371,9 +399,11 @@ def test_survey_analysis_step_failure_recorded_as_warning_without_aborting_chain
     assert body["deliverable"]["version"] == 1
 
     did = body["deliverable"]["id"]
-    dl = client.get(f"/api/projects/{pid}/deliverables/{did}/download", headers=headers)
-    assert dl.status_code == 200
-    assert dl.content[:2] == b"PK"
+    # α 无法计算的三种失败场景之一（记录不足：q1/q2 有效记录数 <3）——报告里
+    # "信度分析"整节不能因为 cronbach_alpha 抛异常就从文档里消失，必须仍有
+    # 分节标题及"无法计算"说明，只看 docx 的读者才知道信度分析被请求过。
+    doc = _download_docx(client, headers, pid, did)
+    _assert_alpha_unavailable_in_report(doc)
 
 
 def _inf_likert_csv_bytes() -> bytes:
@@ -429,6 +459,13 @@ def test_survey_analysis_alpha_non_finite_records_warning(client):
     # 不能让前端只看到 alpha=null 却毫无解释。
     assert body["summary"]["alpha"] is None
     assert any("信度分析" in w for w in body["warnings"])
+
+    # α 无法计算的三种失败场景之一（含 inf：未抛异常但结果非有限）——报告表现
+    # 须与"记录不足"/"方差退化"两种抛异常的场景一致，都要有"信度分析"分节
+    # 及"无法计算"说明。
+    did = body["deliverable"]["id"]
+    doc = _download_docx(client, headers, pid, did)
+    _assert_alpha_unavailable_in_report(doc)
 
 
 def test_survey_analysis_title_with_control_char_returns_200_not_422(client):
@@ -545,6 +582,131 @@ def test_survey_analysis_degenerate_variance_alpha_recorded_as_warning_not_zero(
     body = resp.json()
     assert "alpha" not in body["summary"]
     assert any("信度" in w for w in body["warnings"])
+
+    # α 无法计算的三种失败场景之一（方差退化：total_var==0）——报告表现须与
+    # "记录不足"/"含 inf" 两种场景一致。
+    did = body["deliverable"]["id"]
+    doc = _download_docx(client, headers, pid, did)
+    _assert_alpha_unavailable_in_report(doc)
+
+
+def test_survey_analysis_title_with_noncharacter_returns_200_not_422(client):
+    # U+FFFE 是 XML 1.0 同样禁止的非字符，但其 UTF-8 编码（EF BF BE）是合法
+    # 字节序列，能正常经过 JSON 解析、pydantic 校验，只有 python-docx/lxml
+    # 写入文档时才会因黑名单枚举不彻底而暴露：曾经的 _xml_safe 只清洗
+    # 0x00-0x1F 控制字符，遗漏了这一类 XML 非字符。
+    headers = auth_headers(client)
+    pid = _create_project(client, headers)
+    filename = _upload(client, headers, pid)
+
+    payload = _analysis_payload(filename)
+    payload["title"] = f"满意度报告{chr(0xFFFE)}"
+
+    resp = client.post(f"/api/projects/{pid}/analyses/survey", json=payload, headers=headers)
+
+    assert resp.status_code == 200
+    body = resp.json()
+    did = body["deliverable"]["id"]
+    dl = client.get(f"/api/projects/{pid}/deliverables/{did}/download", headers=headers)
+    assert dl.status_code == 200
+    assert dl.content[:2] == b"PK"
+
+
+def test_survey_analysis_title_with_lone_surrogate_returns_200_not_422(client):
+    # 孤立代理 U+D800-U+DFFF：用户在前端粘贴半个 emoji，浏览器按 ES2019 规则
+    # 转义发出请求体。UnicodeEncodeError 是 ValueError 子类，若 _xml_safe 不
+    # 覆盖这一类字符，会在 doc.save() 序列化阶段抛出，被 routers/analyses.py
+    # 的 `except ValueError` 误判为 422 参数错误，把英文库内部消息（"'utf-8'
+    # codec can't encode character ...: surrogates not allowed"）泄漏给前端。
+    headers = auth_headers(client)
+    pid = _create_project(client, headers)
+    filename = _upload(client, headers, pid)
+
+    payload = _analysis_payload(filename)
+    payload["title"] = "\ud83d满意度报告"
+
+    resp = _post_json_with_lone_surrogate(
+        client, f"/api/projects/{pid}/analyses/survey", payload, headers
+    )
+
+    assert resp.status_code == 200
+    body = resp.json()
+    did = body["deliverable"]["id"]
+    dl = client.get(f"/api/projects/{pid}/deliverables/{did}/download", headers=headers)
+    assert dl.status_code == 200
+    assert dl.content[:2] == b"PK"
+
+
+def _noncharacter_column_csv_bytes() -> bytes:
+    # 列名本身含非字符 U+FFFE：合法 UTF-8 字节序列，能正常通过 read_csv、
+    # 后缀白名单、缺失列检查，到报告生成阶段才会因 python-docx/lxml 拒绝
+    # 非字符而暴露。
+    rng = np.random.default_rng(19)
+    n = 30
+    col = f"q1{chr(0xFFFE)}"
+    df = pd.DataFrame(
+        {
+            col: rng.integers(1, 6, n).astype(float),
+            "q2": rng.integers(1, 6, n).astype(float),
+            "x1": rng.normal(0, 1, n),
+            "grp": rng.integers(0, 2, n),
+        }
+    )
+    df["y"] = 2 * df["x1"] + rng.normal(0, 1, n)
+    buf = io.StringIO()
+    df.to_csv(buf, index=False)
+    return buf.getvalue().encode("utf-8-sig")
+
+
+def test_survey_analysis_column_name_with_noncharacter_returns_200(client):
+    headers = auth_headers(client)
+    pid = _create_project(client, headers)
+    filename = "noncharacter_col.csv"
+    resp = client.post(
+        f"/api/projects/{pid}/files",
+        files={"file": (filename, io.BytesIO(_noncharacter_column_csv_bytes()), "text/csv")},
+        headers=headers,
+    )
+    assert resp.status_code == 201
+
+    payload = {
+        "filename": filename,
+        "title": "问卷数据分析报告",
+        "likert_items": [],
+        "dv": "y",
+        "ivs": ["x1"],
+        "group_cols": ["grp"],
+    }
+    resp = client.post(f"/api/projects/{pid}/analyses/survey", json=payload, headers=headers)
+
+    assert resp.status_code == 200
+
+
+def test_survey_analysis_report_generation_failure_returns_422_chinese_not_500(client, monkeypatch):
+    # build_survey_report(...) 在 chain.py 内此前是裸奔调用：report.py 内部
+    # 若仍有防御漏过的场景抛 ValueError，会被路由层 str(exc) 泄漏英文；若抛
+    # 非 ValueError（如 doc.save 触碰磁盘失败的 OSError），则直接变成未处理
+    # 的 500。这里用 monkeypatch 让 Document.save 必然抛 OSError，验证
+    # chain.py 已经把报告生成阶段收口成与 _load_dataframe 对等的中文 422。
+    import docx.document
+
+    def _boom(self, *args, **kwargs):
+        raise OSError("disk full (simulated)")
+
+    # docx.Document 是返回 docx.document.Document 实例的工厂函数，不是类本身
+    # （其上没有 save 属性）；真正定义 .save() 的类是 docx.document.Document。
+    monkeypatch.setattr(docx.document.Document, "save", _boom)
+
+    headers = auth_headers(client)
+    pid = _create_project(client, headers)
+    filename = _upload(client, headers, pid)
+
+    resp = client.post(
+        f"/api/projects/{pid}/analyses/survey", json=_analysis_payload(filename), headers=headers
+    )
+
+    assert resp.status_code == 422
+    assert resp.json()["detail"] == "生成分析报告失败"
 
 
 def test_survey_analysis_other_users_project_404(client):

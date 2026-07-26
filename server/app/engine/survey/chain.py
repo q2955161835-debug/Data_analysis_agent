@@ -149,6 +149,12 @@ def run_survey_analysis(db: Session, user: User, project: Project, params: Surve
                 # 时（下面 except 分支会记 "信度分析：..."）体验不一致。
                 warnings.append("信度分析：Cronbach's α 无法计算（数据不满足计算条件）")
         except Exception as exc:  # noqa: BLE001
+            # 与 alpha 静默归一为 None 的分支（上方 if alpha is None）保持报告表现
+            # 一致：无论是 cronbach_alpha 抛异常（记录不足/方差退化）还是未抛异常
+            # 但结果非有限（含 inf），report.py 的 _add_alpha_section 都应能看到
+            # alpha 键存在（值为 None）从而输出"信度分析"分节及"无法计算"说明，
+            # 而不是让整节从报告里消失、只有 API JSON 的 warnings 里能看到。
+            result["alpha"] = None
             warnings.append(f"信度分析：{exc}")
 
     numeric_cols = df.select_dtypes(include="number").columns.tolist()
@@ -196,7 +202,16 @@ def run_survey_analysis(db: Session, user: User, project: Project, params: Surve
         db.query(DeliverableVersion).filter_by(project_id=project.id, kind="report_docx").count() + 1
     )
     out_filename = f"问卷分析报告_v{version}.docx"
-    build_survey_report(result, workdir / "outputs" / out_filename, title=params.title)
+    try:
+        build_survey_report(result, workdir / "outputs" / out_filename, title=params.title)
+    except Exception as exc:  # noqa: BLE001 - 与 _load_dataframe 同款收口：报告生成
+        # 阶段的异常面同样宽——既有 ValueError 系（report.py 内部防御被绕过时的
+        # 遗留风险），也有非 ValueError（如 doc.save 触碰磁盘时的 OSError）。不
+        # 收口的话，前者会被 routers/analyses.py 的 except ValueError 捕获后
+        # detail=str(exc) 把英文库内部消息泄漏给前端，后者则直接变成未处理的
+        # 500。统一翻译为中文 ValueError，与 _load_dataframe 的收口策略对等。
+        logger.warning("生成分析报告失败: %s: %s", type(exc).__name__, exc)
+        raise ValueError("生成分析报告失败") from exc
 
     row = DeliverableVersion(
         project_id=project.id,

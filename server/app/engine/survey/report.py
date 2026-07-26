@@ -8,18 +8,48 @@ from docx import Document
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 
-# XML 1.0 不接受 0x00-0x1F 中除 tab(9)/LF(10)/CR(13) 外的控制字符；python-docx/
-# lxml 遇到这些字符会抛 ValueError("All strings must be XML compatible: ...")。
+# XML 1.0 合法字符集是正向定义的（见 W3C XML 1.0 Char 产生式），本函数按该
+# 定义正向白名单过滤，而不是黑名单枚举“已知会出问题的字符”——黑名单枚举在
+# 这条链路上已经漏过三次：0x00-0x1F 控制字符（不含 tab/LF/CR）之外，还有
+# 0xFFFE/0xFFFF 这两个 XML 同样禁止的非字符，以及 0xD800-0xDFFF 孤立代理区
+# （UnicodeEncodeError 是 ValueError 子类，同样会被路由层 str(exc) 泄漏英文）。
+# 正向白名单一次性覆盖这三类问题字符，且未来任何新出现的脏字符都自动落在
+# 黑名单之外而被过滤，不需要再补枚举。
+#
 # 这些字符可能来自请求体 title、数据列名、被引用的列名、分组列取值等外部可控
-# 文本（例如 Excel/问卷星导出题干里常见的 0x0B/0x0C），report 层必须在写入
-# 文档前统一清洗，而不是让异常冒泡到路由层被误判为参数错误（422）。
-_CONTROL_CHARS = {c: None for c in range(32) if c not in (9, 10, 13)}
+# 文本，report 层必须在写入文档前统一清洗，而不是让异常冒泡到路由层被误判为
+# 参数错误（422）。
+def _is_xml_char(cp: int) -> bool:
+    """单个 Unicode 码点是否是 XML 1.0 合法字符。"""
+    return (
+        cp in (0x09, 0x0A, 0x0D)  # tab / LF / CR
+        or 0x20 <= cp <= 0xD7FF  # 不含 0x00-0x1F 控制字符（tab/LF/CR 已单列）
+        or 0xE000 <= cp <= 0xFFFD  # 不含 0xD800-0xDFFF 代理区、0xFFFE/0xFFFF 非字符
+        or 0x10000 <= cp <= 0x10FFFF  # 增补平面（含完整 emoji 等）
+    )
 
 
 def _xml_safe(text) -> str:
-    """移除 XML 不接受的控制字符，保证 python-docx 不因此抛 ValueError。
-    tab(9)/LF(10)/CR(13) 是 XML 合法字符，保留不删。"""
-    return str(text).translate(_CONTROL_CHARS)
+    """按 XML 1.0 合法字符正向白名单清洗文本，保证 python-docx/lxml 写入与
+    doc.save() 序列化阶段不会因非法字符抛出 ValueError/UnicodeEncodeError。
+    报告文本量不大，逐字符过滤性能可接受。"""
+    return "".join(ch for ch in str(text) if _is_xml_char(ord(ch)))
+
+
+def _safe_paragraph(doc, text: str = ""):
+    """统一的段落写入入口：所有写入 doc 的正文文本都必须经过这里，
+    保证 report.py 内没有任何一处绕过 _xml_safe 直接写入。"""
+    return doc.add_paragraph(_xml_safe(text))
+
+
+def _safe_heading(doc, text: str, level: int):
+    """统一的标题写入入口，语义同 _safe_paragraph。"""
+    return doc.add_heading(_xml_safe(text), level=level)
+
+
+def _safe_cell_text(cell, text: str) -> None:
+    """统一的表格单元格文本写入入口，语义同 _safe_paragraph。"""
+    cell.text = _xml_safe(text)
 
 
 def _three_line_borders(table, heavy: int = 12, light: int = 6) -> None:
@@ -49,14 +79,14 @@ def _three_line_borders(table, heavy: int = 12, light: int = 6) -> None:
 
 def add_three_line_table(doc, headers: list[str], rows: list[list], title: str = "") -> None:
     if title:
-        doc.add_paragraph(_xml_safe(title))
+        _safe_paragraph(doc, title)
     table = doc.add_table(rows=1 + len(rows), cols=len(headers))
     for j, h in enumerate(headers):
-        table.rows[0].cells[j].text = _xml_safe(h)
+        _safe_cell_text(table.rows[0].cells[j], h)
     for i, row in enumerate(rows, start=1):
         for j, v in enumerate(row):
             text = "" if v is None else (f"{v:.3f}" if isinstance(v, float) else str(v))
-            table.rows[i].cells[j].text = _xml_safe(text)
+            _safe_cell_text(table.rows[i].cells[j], text)
     _three_line_borders(table)
 
 
@@ -105,14 +135,14 @@ def _stars(p: float | None) -> str:
 
 
 def _add_profile_section(doc, profile: dict, index: int) -> None:
-    doc.add_heading(f"{index}. 样本概况", level=1)
-    doc.add_paragraph(f"样本量：{profile['n_rows']} 行 × {profile['n_cols']} 列。")
+    _safe_heading(doc, f"{index}. 样本概况", level=1)
+    _safe_paragraph(doc, f"样本量：{profile['n_rows']} 行 × {profile['n_cols']} 列。")
     rows = [[c["name"], c["dtype"], c["missing"]] for c in profile.get("columns", [])]
     add_three_line_table(doc, ["列名", "数据类型", "缺失值数"], rows)
 
 
 def _add_alpha_section(doc, alpha: float | None, index: int) -> None:
-    doc.add_heading(f"{index}. 信度分析", level=1)
+    _safe_heading(doc, f"{index}. 信度分析", level=1)
     # alpha 可能是 None（chain.py 已用 _safe_float 归一 NaN/inf），也可能是
     # 直接构造 result 字典传入的裸 NaN（如手工构造的调用方）——report 层不能
     # 信任上游一定已归一，此处再做一次防御，避免"信度{偏低/可接受/良好}"这类
@@ -120,7 +150,7 @@ def _add_alpha_section(doc, alpha: float | None, index: int) -> None:
     alpha = _clean_float(alpha)
     if alpha is None:
         # 不臆测具体成因（样本量不足/方差退化/含 inf 等均可能触发），只陈述结果。
-        doc.add_paragraph("Cronbach's α 无法计算（数据不满足计算条件）。")
+        _safe_paragraph(doc, "Cronbach's α 无法计算（数据不满足计算条件）。")
         return
     if alpha >= 0.8:
         judgment = "良好"
@@ -128,11 +158,11 @@ def _add_alpha_section(doc, alpha: float | None, index: int) -> None:
         judgment = "可接受"
     else:
         judgment = "偏低"
-    doc.add_paragraph(f"Cronbach's α = {alpha:.3f}，信度{judgment}。")
+    _safe_paragraph(doc, f"Cronbach's α = {alpha:.3f}，信度{judgment}。")
 
 
 def _add_descriptives_section(doc, descriptives, index: int) -> None:
-    doc.add_heading(f"{index}. 描述性统计", level=1)
+    _safe_heading(doc, f"{index}. 描述性统计", level=1)
     df = descriptives if isinstance(descriptives, pd.DataFrame) else pd.DataFrame(descriptives)
     rows = []
     for idx, row in df.iterrows():
@@ -178,7 +208,7 @@ def _group_test_sentence(gt: dict) -> str:
 
 
 def _add_group_tests_section(doc, group_tests: list[dict], index: int) -> None:
-    doc.add_heading(f"{index}. 差异检验", level=1)
+    _safe_heading(doc, f"{index}. 差异检验", level=1)
     for entry in group_tests:
         label = entry.get("label", "")
         method = entry.get("method", "")
@@ -189,11 +219,11 @@ def _add_group_tests_section(doc, group_tests: list[dict], index: int) -> None:
             rows,
             title=f"分组变量：{label}（{method}）" if label else method,
         )
-        doc.add_paragraph(_group_test_sentence(entry))
+        _safe_paragraph(doc, _group_test_sentence(entry))
 
 
 def _add_correlations_section(doc, correlations: list[dict], index: int) -> None:
-    doc.add_heading(f"{index}. 相关分析", level=1)
+    _safe_heading(doc, f"{index}. 相关分析", level=1)
     rows = []
     for item in correlations:
         r = _clean_float(item.get("r"))
@@ -201,11 +231,11 @@ def _add_correlations_section(doc, correlations: list[dict], index: int) -> None
         r_text = f"{r:.3f}{_stars(p)}" if r is not None else ""
         rows.append([item.get("x"), item.get("y"), r_text, _fmt_p_cell(p)])
     add_three_line_table(doc, ["变量1", "变量2", "r", "p"], rows)
-    doc.add_paragraph("注：* p<0.05，** p<0.01，*** p<0.001。")
+    _safe_paragraph(doc, "注：* p<0.05，** p<0.01，*** p<0.001。")
 
 
 def _add_regression_section(doc, regression: dict, index: int) -> None:
-    doc.add_heading(f"{index}. 回归分析", level=1)
+    _safe_heading(doc, f"{index}. 回归分析", level=1)
     rows = [
         [c["name"], _clean_float(c["coef"]), _clean_float(c["se"]), _clean_float(c["t"]), _fmt_p_cell(c["p"]), _clean_float(c["vif"])]
         for c in regression.get("coefs", [])
@@ -216,7 +246,7 @@ def _add_regression_section(doc, regression: dict, index: int) -> None:
     f_p = regression.get("f_p")
     r2_text = f"{r2:.3f}" if r2 is not None else "N/A"
     adj_r2_text = f"{adj_r2:.3f}" if adj_r2 is not None else "N/A"
-    doc.add_paragraph(f"模型 R² = {r2_text}，调整后 R² = {adj_r2_text}，F 检验 {_p_clause(f_p)}。")
+    _safe_paragraph(doc, f"模型 R² = {r2_text}，调整后 R² = {adj_r2_text}，F 检验 {_p_clause(f_p)}。")
 
 
 _SECTION_BUILDERS = (
@@ -231,7 +261,7 @@ _SECTION_BUILDERS = (
 
 def build_survey_report(result: dict, out_path: Path, title: str) -> None:
     doc = Document()
-    doc.add_heading(_xml_safe(title), level=0)
+    _safe_heading(doc, title, level=0)
 
     index = 1
     for key, builder in _SECTION_BUILDERS:
