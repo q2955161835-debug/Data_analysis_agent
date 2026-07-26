@@ -120,3 +120,13 @@ class ChatOut(BaseModel):
     user_message: MessageOut
     assistant_message: MessageOut
     conversation: ConversationOut
+
+
+class DeliverableOut(BaseModel):
+    id: int
+    project_id: int
+    kind: str
+    filename: str
+    version: int
+    note: str
+    created_at: datetime
