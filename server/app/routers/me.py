@@ -5,7 +5,7 @@ from app.core.db import get_db
 from app.deps import get_current_user
 from app.models.user import User
 from app.schemas import UsageOut, UserOut
-# from app.services import quota   ← Task 8 解开
+from app.services import quota
 
 router = APIRouter(prefix="/me", tags=["me"])
 
@@ -20,4 +20,6 @@ def me(user: User = Depends(get_current_user)) -> UserOut:
     )
 
 
-# @router.get("/usage", ...)   ← Task 8 解开
+@router.get("/usage", response_model=UsageOut)
+def usage(user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> UsageOut:
+    return quota.summary(db, user)
