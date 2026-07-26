@@ -39,6 +39,11 @@ class ProjectOut(BaseModel):
     status: str
 
 
+class FileOut(BaseModel):
+    filename: str
+    size: int
+
+
 class UsageOut(BaseModel):
     plan_code: str
     llm_tokens_used: int
