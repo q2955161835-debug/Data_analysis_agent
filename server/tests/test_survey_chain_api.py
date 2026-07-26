@@ -115,6 +115,68 @@ def test_survey_analysis_missing_file_422(client):
     assert resp.status_code == 422
 
 
+def _sparse_likert_csv_bytes() -> bytes:
+    # q1/q2 几乎全为空（仅 2 行同时非空 <3），触发 cronbach_alpha 内部 ValueError；
+    # x1/x2/grp/y 完全填充，保证其余步骤（描述统计/差异检验/相关/回归）能正常完成，
+    # 用于验证链路单步异常不中断、只记入 warnings。
+    rng = np.random.default_rng(7)
+    n = 30
+    q1 = np.full(n, np.nan)
+    q2 = np.full(n, np.nan)
+    q1[:2] = [1.0, 2.0]
+    q2[:2] = [1.5, 2.5]
+    df = pd.DataFrame(
+        {
+            "q1": q1,
+            "q2": q2,
+            "x1": rng.normal(0, 1, n),
+            "x2": rng.normal(0, 1, n),
+            "grp": rng.integers(0, 2, n),
+        }
+    )
+    df["y"] = 2 * df["x1"] + rng.normal(0, 1, n)
+    buf = io.StringIO()
+    df.to_csv(buf, index=False)
+    return buf.getvalue().encode("utf-8-sig")
+
+
+def test_survey_analysis_step_failure_recorded_as_warning_without_aborting_chain(client):
+    headers = auth_headers(client)
+    pid = _create_project(client, headers)
+    filename = "sparse.csv"
+    resp = client.post(
+        f"/api/projects/{pid}/files",
+        files={"file": (filename, io.BytesIO(_sparse_likert_csv_bytes()), "text/csv")},
+        headers=headers,
+    )
+    assert resp.status_code == 201
+
+    payload = {
+        "filename": filename,
+        "title": "问卷数据分析报告",
+        "likert_items": ["q1", "q2"],
+        "dv": "y",
+        "ivs": ["x1", "x2"],
+        "group_cols": ["grp"],
+    }
+    resp = client.post(f"/api/projects/{pid}/analyses/survey", json=payload, headers=headers)
+
+    assert resp.status_code == 200
+    body = resp.json()
+    # 信度分析这一步失败，但不应中断链路：既没有 alpha 字段，也没有整体报错。
+    assert "alpha" not in body["summary"]
+    assert any("信度分析" in w for w in body["warnings"])
+    # 其余步骤照常完成。
+    assert "regression" in body["summary"]
+    assert "group_tests" in body["summary"]
+    assert body["deliverable"]["version"] == 1
+
+    did = body["deliverable"]["id"]
+    dl = client.get(f"/api/projects/{pid}/deliverables/{did}/download", headers=headers)
+    assert dl.status_code == 200
+    assert dl.content[:2] == b"PK"
+
+
 def test_survey_analysis_other_users_project_404(client):
     headers_a = auth_headers(client, email="a@test.com")
     headers_b = auth_headers(client, email="b@test.com")
