@@ -4,6 +4,7 @@
 参数级错误会在开始执行任何统计步骤前直接抛 ValueError，由路由层转换为 422。
 """
 
+import logging
 import math
 from pathlib import Path
 
@@ -18,6 +19,8 @@ from app.models.user import User
 from app.schemas import SurveyAnalysisIn
 from app.services import audit
 from app.services.projects_fs import project_workdir, safe_name
+
+logger = logging.getLogger(__name__)
 
 
 _SUPPORTED_SUFFIXES = {".xlsx", ".csv"}
@@ -53,6 +56,11 @@ def _load_dataframe(path: Path) -> pd.DataFrame:
         # 触发的具体底层异常类型无关，调用方无需再做任何异常类型判断。
         # utf-8-sig 解码失败回退 gbk 后若仍解码失败，同样落在这个 try 内，一并
         # 覆盖。
+        # 收口翻译成中文 ValueError 后线上无法区分具体是 BadZipFile /
+        # EmptyDataError / UnicodeDecodeError 等哪一种底层故障；__cause__ 虽然
+        # 保留，但 routers/analyses.py 转 HTTPException 时链路断开，故此处记一条
+        # 日志留痕，仅此一处，不做全项目日志改造。
+        logger.warning("解析数据文件失败: %s: %s", type(exc).__name__, exc)
         raise ValueError("无法解析数据文件") from exc
 
 

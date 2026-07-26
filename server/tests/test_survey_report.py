@@ -260,6 +260,51 @@ def test_section_numbering_is_contiguous_when_optional_sections_missing(tmp_path
     ]
 
 
+def test_control_characters_in_title_and_table_do_not_raise_and_are_stripped(tmp_path):
+    """python-docx/lxml 遇到 XML 不合法的控制字符（0x01-0x08、0x0B、0x0C、
+    0x0E-0x1F）会抛 ValueError（"All strings must be XML compatible: ..."）。
+    这类字符可能来自请求体 title、数据列名、分组取值等外部可控文本，
+    report.py 必须在写入文档前清洗掉它们，而不是让异常冒泡到路由层，
+    被误判为 422 参数错误、把英文库内部消息泄漏给前端。"""
+    control_title = "报告\x0b标题\x0c含\x01控制字符"
+    result = {
+        "profile": {
+            "n_rows": 1,
+            "n_cols": 1,
+            "columns": [{"name": "列\x0b名", "dtype": "float64", "missing": 0}],
+        },
+        "group_tests": [
+            {
+                "label": "分组\x0c列",
+                "method": "t 检验",
+                "stat": 1.0,
+                "p": 0.5,
+                "effect_size": 0.1,
+                "effect_name": "Cohen's d",
+                "groups": [
+                    {"name": "组\x01A", "n": 3, "mean": 2.0, "std": 1.0},
+                    {"name": "组B", "n": 3, "mean": 3.0, "std": 1.0},
+                ],
+            }
+        ],
+    }
+    out = tmp_path / "control_chars.docx"
+
+    build_survey_report(result, out, title=control_title)
+
+    assert out.exists()
+    doc = Document(str(out))  # 必须可被 python-docx 重新打开
+
+    all_text = "\n".join(p.text for p in doc.paragraphs)
+    for table in doc.tables:
+        for row in table.rows:
+            for cell in row.cells:
+                all_text += cell.text
+
+    for cp in (0x01, 0x0B, 0x0C):
+        assert chr(cp) not in all_text
+
+
 def test_regression_section_reports_r2(tmp_path):
     result = {
         "regression": {

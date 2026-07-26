@@ -8,6 +8,19 @@ from docx import Document
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 
+# XML 1.0 不接受 0x00-0x1F 中除 tab(9)/LF(10)/CR(13) 外的控制字符；python-docx/
+# lxml 遇到这些字符会抛 ValueError("All strings must be XML compatible: ...")。
+# 这些字符可能来自请求体 title、数据列名、被引用的列名、分组列取值等外部可控
+# 文本（例如 Excel/问卷星导出题干里常见的 0x0B/0x0C），report 层必须在写入
+# 文档前统一清洗，而不是让异常冒泡到路由层被误判为参数错误（422）。
+_CONTROL_CHARS = {c: None for c in range(32) if c not in (9, 10, 13)}
+
+
+def _xml_safe(text) -> str:
+    """移除 XML 不接受的控制字符，保证 python-docx 不因此抛 ValueError。
+    tab(9)/LF(10)/CR(13) 是 XML 合法字符，保留不删。"""
+    return str(text).translate(_CONTROL_CHARS)
+
 
 def _three_line_borders(table, heavy: int = 12, light: int = 6) -> None:
     tbl_pr = table._tbl.tblPr
@@ -36,13 +49,14 @@ def _three_line_borders(table, heavy: int = 12, light: int = 6) -> None:
 
 def add_three_line_table(doc, headers: list[str], rows: list[list], title: str = "") -> None:
     if title:
-        doc.add_paragraph(title)
+        doc.add_paragraph(_xml_safe(title))
     table = doc.add_table(rows=1 + len(rows), cols=len(headers))
     for j, h in enumerate(headers):
-        table.rows[0].cells[j].text = str(h)
+        table.rows[0].cells[j].text = _xml_safe(h)
     for i, row in enumerate(rows, start=1):
         for j, v in enumerate(row):
-            table.rows[i].cells[j].text = "" if v is None else (f"{v:.3f}" if isinstance(v, float) else str(v))
+            text = "" if v is None else (f"{v:.3f}" if isinstance(v, float) else str(v))
+            table.rows[i].cells[j].text = _xml_safe(text)
     _three_line_borders(table)
 
 
@@ -217,7 +231,7 @@ _SECTION_BUILDERS = (
 
 def build_survey_report(result: dict, out_path: Path, title: str) -> None:
     doc = Document()
-    doc.add_heading(title, level=0)
+    doc.add_heading(_xml_safe(title), level=0)
 
     index = 1
     for key, builder in _SECTION_BUILDERS:

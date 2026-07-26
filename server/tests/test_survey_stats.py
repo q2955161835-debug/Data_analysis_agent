@@ -31,6 +31,19 @@ def test_cronbach_alpha_insufficient_items_raises():
         cronbach_alpha(too_few_rows)
 
 
+def test_cronbach_alpha_zero_total_variance_raises_not_zero():
+    """条目总分方差完全退化（total_var==0，如所有条目均为常量列）时，α 数学上
+    未定义，必须抛 ValueError 而不是静默返回 0.0——0.0 是一个有限值，会被
+    chain.py 的 _safe_float 当作"计算成功"，让报告写出"信度偏低"这种把未定义
+    场景当成有结论呈现的错误陈述。"""
+    from app.engine.survey.stats import cronbach_alpha
+
+    constant_items = pd.DataFrame({"q1": [3, 3, 3, 3], "q2": [3, 3, 3, 3]})
+
+    with pytest.raises(ValueError):
+        cronbach_alpha(constant_items)
+
+
 def test_profile_reports_shape_dtype_and_missing():
     from app.engine.survey.stats import profile
 

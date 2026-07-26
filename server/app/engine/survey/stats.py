@@ -24,7 +24,12 @@ def cronbach_alpha(items: pd.DataFrame) -> float:
         raise ValueError("信度分析至少需要 2 个条目和 3 条有效记录")
     total_var = data.sum(axis=1).var(ddof=1)
     if total_var == 0:
-        return 0.0
+        # 条目总分方差完全退化：α 数学上未定义（分母为 0）。不能返回 0.0——
+        # 0.0 是一个有限值，会被 chain.py 的 _safe_float 当作"计算成功"，既不
+        # 触发 alpha is None 的告警分支，也不进入 except 告警分支，导致报告
+        # 把"未定义"误呈现为"信度偏低"这一具体结论。抛异常与"条目/记录不足"
+        # 的既有异常路径保持一致，chain.py 的 except 分支会自动记入 warnings。
+        raise ValueError("条目总分方差为 0，无法计算信度")
     return k / (k - 1) * (1 - data.var(ddof=1).sum() / total_var)
 
 

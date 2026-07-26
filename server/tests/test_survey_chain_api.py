@@ -431,6 +431,122 @@ def test_survey_analysis_alpha_non_finite_records_warning(client):
     assert any("信度分析" in w for w in body["warnings"])
 
 
+def test_survey_analysis_title_with_control_char_returns_200_not_422(client):
+    # title 是请求体里用户直接可控的普通 JSON 字段（无需构造畸形文件即可触发）。
+    # 0x0B/0x0C 是 Excel/问卷星导出题干里常见的脏字符；python-docx 写入时若不
+    # 清洗会抛 ValueError("All strings must be XML compatible: ...")，被
+    # routers/analyses.py 的 `except ValueError` 误判为 422 参数错误，把英文库
+    # 内部消息泄漏给前端。清洗后应正常 200 成功，交付物照常可下载。
+    headers = auth_headers(client)
+    pid = _create_project(client, headers)
+    filename = _upload(client, headers, pid)
+
+    payload = _analysis_payload(filename)
+    payload["title"] = "报告\x0b标题\x0c含控制字符"
+
+    resp = client.post(f"/api/projects/{pid}/analyses/survey", json=payload, headers=headers)
+
+    assert resp.status_code == 200
+    body = resp.json()
+    did = body["deliverable"]["id"]
+    dl = client.get(f"/api/projects/{pid}/deliverables/{did}/download", headers=headers)
+    assert dl.status_code == 200
+    assert dl.content[:2] == b"PK"
+
+
+def _control_char_column_csv_bytes() -> bytes:
+    # 列名本身含控制字符（0x0B）：stats.profile 会把全部列名写进报告表格
+    # （_add_profile_section），若 report.py 不清洗，同样会在 build_survey_report
+    # 阶段抛 ValueError，被误判为 422。
+    rng = np.random.default_rng(13)
+    n = 30
+    df = pd.DataFrame(
+        {
+            "q1\x0b": rng.integers(1, 6, n).astype(float),
+            "q2": rng.integers(1, 6, n).astype(float),
+            "x1": rng.normal(0, 1, n),
+            "grp": rng.integers(0, 2, n),
+        }
+    )
+    df["y"] = 2 * df["x1"] + rng.normal(0, 1, n)
+    buf = io.StringIO()
+    df.to_csv(buf, index=False)
+    return buf.getvalue().encode("utf-8-sig")
+
+
+def test_survey_analysis_column_name_with_control_char_returns_200(client):
+    headers = auth_headers(client)
+    pid = _create_project(client, headers)
+    filename = "control_col.csv"
+    resp = client.post(
+        f"/api/projects/{pid}/files",
+        files={"file": (filename, io.BytesIO(_control_char_column_csv_bytes()), "text/csv")},
+        headers=headers,
+    )
+    assert resp.status_code == 201
+
+    payload = {
+        "filename": filename,
+        "title": "问卷数据分析报告",
+        "likert_items": [],
+        "dv": "y",
+        "ivs": ["x1"],
+        "group_cols": ["grp"],
+    }
+    resp = client.post(f"/api/projects/{pid}/analyses/survey", json=payload, headers=headers)
+
+    assert resp.status_code == 200
+
+
+def _degenerate_variance_csv_bytes() -> bytes:
+    # q1/q2 均为常量列：条目总分方差完全退化（total_var==0），Cronbach's α
+    # 数学上未定义。cronbach_alpha 必须抛 ValueError 而不是静默返回 0.0，
+    # 否则 chain.py 既不会把它记进 warnings，报告也会写出"信度偏低"这种
+    # 把未定义场景当成有结论的假陈述。
+    rng = np.random.default_rng(17)
+    n = 30
+    df = pd.DataFrame(
+        {
+            "q1": [3.0] * n,
+            "q2": [3.0] * n,
+            "x1": rng.normal(0, 1, n),
+            "x2": rng.normal(0, 1, n),
+            "grp": rng.integers(0, 2, n),
+        }
+    )
+    df["y"] = 2 * df["x1"] + rng.normal(0, 1, n)
+    buf = io.StringIO()
+    df.to_csv(buf, index=False)
+    return buf.getvalue().encode("utf-8-sig")
+
+
+def test_survey_analysis_degenerate_variance_alpha_recorded_as_warning_not_zero(client):
+    headers = auth_headers(client)
+    pid = _create_project(client, headers)
+    filename = "degenerate.csv"
+    resp = client.post(
+        f"/api/projects/{pid}/files",
+        files={"file": (filename, io.BytesIO(_degenerate_variance_csv_bytes()), "text/csv")},
+        headers=headers,
+    )
+    assert resp.status_code == 201
+
+    payload = {
+        "filename": filename,
+        "title": "问卷数据分析报告",
+        "likert_items": ["q1", "q2"],
+        "dv": "y",
+        "ivs": ["x1", "x2"],
+        "group_cols": ["grp"],
+    }
+    resp = client.post(f"/api/projects/{pid}/analyses/survey", json=payload, headers=headers)
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert "alpha" not in body["summary"]
+    assert any("信度" in w for w in body["warnings"])
+
+
 def test_survey_analysis_other_users_project_404(client):
     headers_a = auth_headers(client, email="a@test.com")
     headers_b = auth_headers(client, email="b@test.com")
