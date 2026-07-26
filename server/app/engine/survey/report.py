@@ -1,0 +1,210 @@
+"""三线表 Word 报告生成器：按 result 字典中存在的键动态生成分节，缺键跳过。"""
+
+import math
+from pathlib import Path
+
+import pandas as pd
+from docx import Document
+from docx.oxml import OxmlElement
+from docx.oxml.ns import qn
+
+
+def _three_line_borders(table, heavy: int = 12, light: int = 6) -> None:
+    tbl_pr = table._tbl.tblPr
+    borders = OxmlElement("w:tblBorders")
+    for edge in ("top", "bottom"):
+        e = OxmlElement(f"w:{edge}")
+        e.set(qn("w:val"), "single")
+        e.set(qn("w:sz"), str(heavy))
+        e.set(qn("w:color"), "000000")
+        borders.append(e)
+    for edge in ("left", "right", "insideH", "insideV"):
+        e = OxmlElement(f"w:{edge}")
+        e.set(qn("w:val"), "none")
+        borders.append(e)
+    tbl_pr.append(borders)
+    for cell in table.rows[0].cells:
+        tc_pr = cell._tc.get_or_add_tcPr()
+        cb = OxmlElement("w:tcBorders")
+        e = OxmlElement("w:bottom")
+        e.set(qn("w:val"), "single")
+        e.set(qn("w:sz"), str(light))
+        e.set(qn("w:color"), "000000")
+        cb.append(e)
+        tc_pr.append(cb)
+
+
+def add_three_line_table(doc, headers: list[str], rows: list[list], title: str = "") -> None:
+    if title:
+        doc.add_paragraph(title)
+    table = doc.add_table(rows=1 + len(rows), cols=len(headers))
+    for j, h in enumerate(headers):
+        table.rows[0].cells[j].text = str(h)
+    for i, row in enumerate(rows, start=1):
+        for j, v in enumerate(row):
+            table.rows[i].cells[j].text = "" if v is None else (f"{v:.3f}" if isinstance(v, float) else str(v))
+    _three_line_borders(table)
+
+
+def _clean_float(v) -> float | None:
+    """把 NaN/inf/None 归一为 None，避免退化输入下的非有限值泄漏进报告文本。"""
+    if v is None:
+        return None
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return None
+    return f if math.isfinite(f) else None
+
+
+def _fmt_p_cell(p: float | None) -> str:
+    """表格内 p 值单元格文本：<0.001 时不写四舍五入后的 0.000，否则保留 3 位。"""
+    p = _clean_float(p)
+    if p is None:
+        return ""
+    if p < 0.001:
+        return "<0.001"
+    return f"{p:.3f}"
+
+
+def _p_clause(p: float | None) -> str:
+    """APA 正文中的 p 值小句。"""
+    p = _clean_float(p)
+    if p is None:
+        return "p 未知"
+    if p < 0.001:
+        return "p < 0.001"
+    return f"p = {p:.3f}"
+
+
+def _stars(p: float | None) -> str:
+    p = _clean_float(p)
+    if p is None:
+        return ""
+    if p < 0.001:
+        return "***"
+    if p < 0.01:
+        return "**"
+    if p < 0.05:
+        return "*"
+    return ""
+
+
+def _add_profile_section(doc, profile: dict) -> None:
+    doc.add_heading("1. 样本概况", level=1)
+    doc.add_paragraph(f"样本量：{profile['n_rows']} 行 × {profile['n_cols']} 列。")
+    rows = [[c["name"], c["dtype"], c["missing"]] for c in profile.get("columns", [])]
+    add_three_line_table(doc, ["列名", "数据类型", "缺失值数"], rows)
+
+
+def _add_alpha_section(doc, alpha: float) -> None:
+    doc.add_heading("2. 信度分析", level=1)
+    if alpha >= 0.8:
+        judgment = "良好"
+    elif alpha >= 0.7:
+        judgment = "可接受"
+    else:
+        judgment = "偏低"
+    doc.add_paragraph(f"Cronbach's α = {alpha:.3f}，信度{judgment}。")
+
+
+def _add_descriptives_section(doc, descriptives) -> None:
+    doc.add_heading("3. 描述性统计", level=1)
+    df = descriptives if isinstance(descriptives, pd.DataFrame) else pd.DataFrame(descriptives)
+    rows = []
+    for idx, row in df.iterrows():
+        count = row["count"]
+        rows.append(
+            [
+                str(idx),
+                int(count) if pd.notna(count) else None,
+                _clean_float(row["mean"]),
+                _clean_float(row["std"]),
+                _clean_float(row["min"]),
+                _clean_float(row["max"]),
+                _clean_float(row["skew"]),
+                _clean_float(row["kurtosis"]),
+            ]
+        )
+    add_three_line_table(doc, ["变量", "N", "均值", "标准差", "最小值", "最大值", "偏度", "峰度"], rows)
+
+
+def _group_test_sentence(gt: dict) -> str:
+    groups = gt.get("groups", [])
+    ns = [g["n"] for g in groups]
+    stat = _clean_float(gt.get("stat"))
+    p = gt.get("p")
+    effect = _clean_float(gt.get("effect_size"))
+    effect_name = gt.get("effect_name", "")
+    stat_str = f"{stat:.3f}" if stat is not None else "N/A"
+    effect_str = f"{effect:.3f}" if effect is not None else "N/A"
+    if gt.get("method") == "t 检验":
+        df = sum(ns) - 2
+        return f"独立样本 t 检验：t({df}) = {stat_str}，{_p_clause(p)}，{effect_name} = {effect_str}。"
+    k = len(ns)
+    n_total = sum(ns)
+    df1, df2 = k - 1, n_total - k
+    return f"单因素方差分析：F({df1}, {df2}) = {stat_str}，{_p_clause(p)}，{effect_name} = {effect_str}。"
+
+
+def _add_group_tests_section(doc, group_tests: list[dict]) -> None:
+    doc.add_heading("4. 差异检验", level=1)
+    for entry in group_tests:
+        label = entry.get("label", "")
+        method = entry.get("method", "")
+        rows = [[g["name"], g["n"], _clean_float(g["mean"]), _clean_float(g["std"])] for g in entry.get("groups", [])]
+        add_three_line_table(
+            doc,
+            ["分组", "N", "均值", "标准差"],
+            rows,
+            title=f"分组变量：{label}（{method}）" if label else method,
+        )
+        doc.add_paragraph(_group_test_sentence(entry))
+
+
+def _add_correlations_section(doc, correlations: list[dict]) -> None:
+    doc.add_heading("5. 相关分析", level=1)
+    rows = []
+    for item in correlations:
+        r = _clean_float(item.get("r"))
+        p = item.get("p")
+        r_text = f"{r:.3f}{_stars(p)}" if r is not None else ""
+        rows.append([item.get("x"), item.get("y"), r_text, _fmt_p_cell(p)])
+    add_three_line_table(doc, ["变量1", "变量2", "r", "p"], rows)
+    doc.add_paragraph("注：* p<0.05，** p<0.01，*** p<0.001。")
+
+
+def _add_regression_section(doc, regression: dict) -> None:
+    doc.add_heading("6. 回归分析", level=1)
+    rows = [
+        [c["name"], _clean_float(c["coef"]), _clean_float(c["se"]), _clean_float(c["t"]), _fmt_p_cell(c["p"]), _clean_float(c["vif"])]
+        for c in regression.get("coefs", [])
+    ]
+    add_three_line_table(doc, ["变量", "系数", "标准误", "t值", "p值", "VIF"], rows)
+    r2 = _clean_float(regression.get("r2"))
+    adj_r2 = _clean_float(regression.get("adj_r2"))
+    f_p = regression.get("f_p")
+    r2_text = f"{r2:.3f}" if r2 is not None else "N/A"
+    adj_r2_text = f"{adj_r2:.3f}" if adj_r2 is not None else "N/A"
+    doc.add_paragraph(f"模型 R² = {r2_text}，调整后 R² = {adj_r2_text}，F 检验 {_p_clause(f_p)}。")
+
+
+_SECTION_BUILDERS = (
+    ("profile", _add_profile_section),
+    ("alpha", _add_alpha_section),
+    ("descriptives", _add_descriptives_section),
+    ("group_tests", _add_group_tests_section),
+    ("correlations", _add_correlations_section),
+    ("regression", _add_regression_section),
+)
+
+
+def build_survey_report(result: dict, out_path: Path, title: str) -> None:
+    doc = Document()
+    doc.add_heading(title, level=0)
+
+    for key, builder in _SECTION_BUILDERS:
+        if key in result:
+            builder(doc, result[key])
+
+    doc.save(str(out_path))
