@@ -13,6 +13,9 @@ dependencies = [
     "pydantic[email]>=2.7",
     "litellm>=1.40",
     "cryptography>=42",
+    "pandas>=2.2",
+    "matplotlib>=3.8",
+    "python-multipart>=0.0.9",
 ]
 
 [project.optional-dependencies]
