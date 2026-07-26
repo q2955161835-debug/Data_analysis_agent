@@ -10,5 +10,10 @@ class Settings(BaseSettings):
     jwt_secret: str = "dev-secret-change-me"
     jwt_expires_min: int = 60 * 24 * 7  # 7 天
 
+    platform_provider: str = "fake"
+    platform_model: str = "fake-mini"
+    platform_api_key: str = ""
+    platform_api_base: str = ""
+
 
 settings = Settings()
