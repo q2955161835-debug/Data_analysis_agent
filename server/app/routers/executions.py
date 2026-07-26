@@ -97,9 +97,21 @@ def run_execution(
     try:
         quota.consume(db, user, kind="sandbox_seconds", amount=amount, project_id=project_id)
     except quota.QuotaExceeded:
-        remaining = usage.sandbox_seconds_budget - usage.sandbox_seconds_used
+        # usage 快照是预检时刻的旧值：沙箱执行最长可达 120s，期间同用户的并发执行
+        # （跨项目，或同项目锁释放后）可能已经消费了配额。这里必须用 quota.used 重新
+        # 查询最新已用量再钳制，而不是复用请求开始时的过期 usage 快照，否则钳制到
+        # 一个已经不成立的 remaining 上，二次 consume 还会再次抛出未捕获的
+        # QuotaExceeded。
+        fresh_used = quota.used(db, user.id, "sandbox_seconds")
+        remaining = usage.sandbox_seconds_budget - fresh_used
         if remaining > 0:
-            quota.consume(db, user, kind="sandbox_seconds", amount=remaining, project_id=project_id)
+            try:
+                quota.consume(db, user, kind="sandbox_seconds", amount=remaining, project_id=project_id)
+            except quota.QuotaExceeded:
+                # 兜底：钳制值计算之后、真正写入之前，配额又被别的并发执行占满。
+                # 执行本身已完成并落库，此时不应因为配额记账竞态让整个请求 500——
+                # 放弃这次的钳制记账，本次用量记为未计费（已知的极端并发代价）。
+                pass
 
     audit.record(
         db,
