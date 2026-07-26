@@ -115,6 +115,31 @@ def test_survey_analysis_missing_file_422(client):
     assert resp.status_code == 422
 
 
+def test_survey_analysis_xls_upload_returns_422_not_500(client):
+    # .xls（旧版 Excel/问卷星默认导出格式）读取需要 xlrd，项目未声明该依赖也未安装；
+    # 文件级读取失败必须统一转为 ValueError → 422，不能让 ImportError 等非 ValueError
+    # 异常穿透路由层的 except ValueError 变成未处理的 500。
+    headers = auth_headers(client)
+    pid = _create_project(client, headers)
+    filename = "survey.xls"
+    # 真实 .xls 是 OLE2 复合文档，以该文件头开始；无需真正可解析，只需触发读取失败路径。
+    xls_bytes = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + b"\x00" * 64
+    resp = client.post(
+        f"/api/projects/{pid}/files",
+        files={"file": (filename, io.BytesIO(xls_bytes), "application/vnd.ms-excel")},
+        headers=headers,
+    )
+    assert resp.status_code == 201
+
+    resp = client.post(
+        f"/api/projects/{pid}/analyses/survey",
+        json=_analysis_payload(filename),
+        headers=headers,
+    )
+
+    assert resp.status_code == 422
+
+
 def _sparse_likert_csv_bytes() -> bytes:
     # q1/q2 几乎全为空（仅 2 行同时非空 <3），触发 cronbach_alpha 内部 ValueError；
     # x1/x2/grp/y 完全填充，保证其余步骤（描述统计/差异检验/相关/回归）能正常完成，
