@@ -8,32 +8,14 @@ from docx import Document
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 
-# XML 1.0 合法字符集是正向定义的（见 W3C XML 1.0 Char 产生式），本函数按该
-# 定义正向白名单过滤，而不是黑名单枚举“已知会出问题的字符”——黑名单枚举在
-# 这条链路上已经漏过三次：0x00-0x1F 控制字符（不含 tab/LF/CR）之外，还有
-# 0xFFFE/0xFFFF 这两个 XML 同样禁止的非字符，以及 0xD800-0xDFFF 孤立代理区
-# （UnicodeEncodeError 是 ValueError 子类，同样会被路由层 str(exc) 泄漏英文）。
-# 正向白名单一次性覆盖这三类问题字符，且未来任何新出现的脏字符都自动落在
-# 黑名单之外而被过滤，不需要再补枚举。
-#
-# 这些字符可能来自请求体 title、数据列名、被引用的列名、分组列取值等外部可控
-# 文本，report 层必须在写入文档前统一清洗，而不是让异常冒泡到路由层被误判为
-# 参数错误（422）。
-def _is_xml_char(cp: int) -> bool:
-    """单个 Unicode 码点是否是 XML 1.0 合法字符。"""
-    return (
-        cp in (0x09, 0x0A, 0x0D)  # tab / LF / CR
-        or 0x20 <= cp <= 0xD7FF  # 不含 0x00-0x1F 控制字符（tab/LF/CR 已单列）
-        or 0xE000 <= cp <= 0xFFFD  # 不含 0xD800-0xDFFF 代理区、0xFFFE/0xFFFF 非字符
-        or 0x10000 <= cp <= 0x10FFFF  # 增补平面（含完整 emoji 等）
-    )
+from app.core.text import xml_safe as _xml_safe
 
-
-def _xml_safe(text) -> str:
-    """按 XML 1.0 合法字符正向白名单清洗文本，保证 python-docx/lxml 写入与
-    doc.save() 序列化阶段不会因非法字符抛出 ValueError/UnicodeEncodeError。
-    报告文本量不大，逐字符过滤性能可接受。"""
-    return "".join(ch for ch in str(text) if _is_xml_char(ord(ch)))
+# _xml_safe 的实现（XML 1.0 合法字符正向白名单）已提到 app/core/text.py 作为
+# 共享清洗入口，供 schemas.py 的输入侧校验与 main.py 的输出侧兜底复用；这里保留
+# 同名别名，使本文件内 _safe_paragraph/_safe_heading/_safe_cell_text 等既有调用点
+# 无需改动。这些字符可能来自请求体 title、数据列名、被引用的列名、分组列取值等
+# 外部可控文本，report 层必须在写入文档前统一清洗，而不是让异常冒泡到路由层被
+# 误判为参数错误（422）。
 
 
 def _safe_paragraph(doc, text: str = ""):

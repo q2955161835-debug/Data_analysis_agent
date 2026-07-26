@@ -1,12 +1,25 @@
 from datetime import datetime
+from typing import Annotated
 
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, BeforeValidator, EmailStr, Field
+
+from app.core.text import xml_safe
+
+# 请求体里承载用户自由文本的字段统一经这个类型清洗：BeforeValidator 在 pydantic
+# 自身的 min_length/max_length 等约束之前跑，保证约束仍按清洗后的长度计算（清洗
+# 只会删字符不会增字符，两者顺序其实不影响约束是否触发，但清洗后计算更符合直觉）。
+# 这些字段最终可能流入报告文档（python-docx/lxml 写入）、数据库、审计日志，或直接
+# 经 HTTPException(detail=...) / response_model 回显进 HTTP 响应体——控制字符、
+# XML 非字符（U+FFFE/U+FFFF）、孤立代理（U+D800-U+DFFF）任一类都可能在下游触发
+# ValueError/UnicodeEncodeError，input 侧提前清洗能让绝大多数脏字符请求走完整链路
+# 就得到正常响应，而不必仅靠 main.py 的输出侧兜底才不至于 500。
+SafeText = Annotated[str, BeforeValidator(lambda v: xml_safe(v) if isinstance(v, str) else v)]
 
 
 class RegisterIn(BaseModel):
     email: EmailStr
     password: str = Field(min_length=8, max_length=128)
-    display_name: str = ""
+    display_name: SafeText = ""
 
 
 class LoginIn(BaseModel):
@@ -28,7 +41,7 @@ class TokenOut(BaseModel):
 
 
 class ProjectIn(BaseModel):
-    name: str = Field(min_length=1, max_length=200)
+    name: SafeText = Field(min_length=1, max_length=200)
     business_line: str
 
 
@@ -70,9 +83,12 @@ class UsageOut(BaseModel):
 
 class ModelConfigIn(BaseModel):
     provider: str
-    model: str = Field(max_length=100)
+    model: SafeText = Field(max_length=100)
+    # api_key 是不透明凭据字符串（加密后落库，从不回显），不经过 xml_safe——
+    # 清洗可能改变密钥本身内容，且它既不写入报告文档也不会被 json.dumps 卡住
+    # （不含用户输入回显场景），不属于本轮需要收口的"用户自由文本"范畴。
     api_key: str = Field(default="", max_length=300)
-    api_base: str = Field(default="", max_length=300)
+    api_base: SafeText = Field(default="", max_length=300)
 
 
 class ModelConfigOut(BaseModel):
@@ -113,7 +129,7 @@ class ForkIn(BaseModel):
 
 
 class ChatIn(BaseModel):
-    content: str = Field(min_length=1, max_length=8000)
+    content: SafeText = Field(min_length=1, max_length=8000)
 
 
 class ChatOut(BaseModel):
@@ -133,9 +149,18 @@ class DeliverableOut(BaseModel):
 
 
 class SurveyAnalysisIn(BaseModel):
-    filename: str
-    title: str = "问卷数据分析报告"
-    likert_items: list[str] = []
-    dv: str | None = None
-    ivs: list[str] = []
-    group_cols: list[str] = []
+    # 以下全部字段最终都可能流入 report.py 生成的 Word 文档正文/表格（title 直接
+    # 用作标题；filename 用于定位上传文件，缺失时错误消息里可能间接携带用户输入；
+    # dv/likert_items/ivs/group_cols 在列缺失时会被 chain.py 拼进 ValueError 消息，
+    # 经 routers/analyses.py 的 detail=str(exc) 进入 HTTP 响应体），任一字段携带
+    # 控制字符/XML 非字符/孤立代理都可能在 python-docx 写入阶段或 JSON 响应渲染
+    # 阶段抛出 ValueError/UnicodeEncodeError。input 侧统一清洗，配合 main.py 的
+    # 输出侧兜底，两道防线缺一不可（历史教训：仅在 report.py 内部打补丁，四轮
+    # 都被复审找到新的逃逸路径——本轮的出口正是 chain.py:122 缺失列错误消息未清洗
+    # 直接进入 HTTPException detail，在响应渲染阶段抛 UnicodeEncodeError 变成 500）。
+    filename: SafeText
+    title: SafeText = "问卷数据分析报告"
+    likert_items: list[SafeText] = []
+    dv: SafeText | None = None
+    ivs: list[SafeText] = []
+    group_cols: list[SafeText] = []
