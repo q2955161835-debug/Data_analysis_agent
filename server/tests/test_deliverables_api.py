@@ -104,6 +104,25 @@ def test_download_other_users_project_404(client):
     assert resp.status_code == 404
 
 
+def test_download_rejects_path_traversal_filename_404(client):
+    # DeliverableVersion.filename 是自由字符串列；若入库时携带 ..\ 或绝对路径
+    # 成分，下载端点必须像 files.get_output 一样先做 safe_name 校验，
+    # 不能把它直接拼进文件系统路径读到项目 outputs/ 之外的文件。
+    headers = auth_headers(client)
+    pid = _create_project(client, headers)
+    # 放在 outputs/ 的上一级（项目 workdir 根）：修复前 ".."/文件 拼接会直接
+    # stat 到这个文件并 200 返回其内容，修复后 safe_name 取 basename 后
+    # outputs/ 下找不到同名文件，必须 404。
+    outside = project_workdir(pid) / "leaked_outside.txt"
+    outside.write_bytes(b"should not be reachable")
+    did = _insert_deliverable(pid, "report_docx", "..\\leaked_outside.txt", 1)
+
+    resp = client.get(f"/api/projects/{pid}/deliverables/{did}/download", headers=headers)
+
+    assert resp.status_code == 404
+    outside.unlink(missing_ok=True)
+
+
 def test_download_deliverable_id_from_other_project_404(client):
     # 同一用户名下两个项目：deliverable_id 属于 pid1，不应通过 pid2 的路径下载到。
     headers = auth_headers(client)

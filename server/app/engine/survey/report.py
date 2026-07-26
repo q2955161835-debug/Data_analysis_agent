@@ -90,15 +90,15 @@ def _stars(p: float | None) -> str:
     return ""
 
 
-def _add_profile_section(doc, profile: dict) -> None:
-    doc.add_heading("1. 样本概况", level=1)
+def _add_profile_section(doc, profile: dict, index: int) -> None:
+    doc.add_heading(f"{index}. 样本概况", level=1)
     doc.add_paragraph(f"样本量：{profile['n_rows']} 行 × {profile['n_cols']} 列。")
     rows = [[c["name"], c["dtype"], c["missing"]] for c in profile.get("columns", [])]
     add_three_line_table(doc, ["列名", "数据类型", "缺失值数"], rows)
 
 
-def _add_alpha_section(doc, alpha: float) -> None:
-    doc.add_heading("2. 信度分析", level=1)
+def _add_alpha_section(doc, alpha: float, index: int) -> None:
+    doc.add_heading(f"{index}. 信度分析", level=1)
     if alpha >= 0.8:
         judgment = "良好"
     elif alpha >= 0.7:
@@ -108,8 +108,8 @@ def _add_alpha_section(doc, alpha: float) -> None:
     doc.add_paragraph(f"Cronbach's α = {alpha:.3f}，信度{judgment}。")
 
 
-def _add_descriptives_section(doc, descriptives) -> None:
-    doc.add_heading("3. 描述性统计", level=1)
+def _add_descriptives_section(doc, descriptives, index: int) -> None:
+    doc.add_heading(f"{index}. 描述性统计", level=1)
     df = descriptives if isinstance(descriptives, pd.DataFrame) else pd.DataFrame(descriptives)
     rows = []
     for idx, row in df.iterrows():
@@ -154,8 +154,8 @@ def _group_test_sentence(gt: dict) -> str:
     return f"单因素方差分析：F({df1}, {df2}) = {stat_str}，{_p_clause(p)}，{effect_name} = {effect_str}。"
 
 
-def _add_group_tests_section(doc, group_tests: list[dict]) -> None:
-    doc.add_heading("4. 差异检验", level=1)
+def _add_group_tests_section(doc, group_tests: list[dict], index: int) -> None:
+    doc.add_heading(f"{index}. 差异检验", level=1)
     for entry in group_tests:
         label = entry.get("label", "")
         method = entry.get("method", "")
@@ -169,8 +169,8 @@ def _add_group_tests_section(doc, group_tests: list[dict]) -> None:
         doc.add_paragraph(_group_test_sentence(entry))
 
 
-def _add_correlations_section(doc, correlations: list[dict]) -> None:
-    doc.add_heading("5. 相关分析", level=1)
+def _add_correlations_section(doc, correlations: list[dict], index: int) -> None:
+    doc.add_heading(f"{index}. 相关分析", level=1)
     rows = []
     for item in correlations:
         r = _clean_float(item.get("r"))
@@ -181,8 +181,8 @@ def _add_correlations_section(doc, correlations: list[dict]) -> None:
     doc.add_paragraph("注：* p<0.05，** p<0.01，*** p<0.001。")
 
 
-def _add_regression_section(doc, regression: dict) -> None:
-    doc.add_heading("6. 回归分析", level=1)
+def _add_regression_section(doc, regression: dict, index: int) -> None:
+    doc.add_heading(f"{index}. 回归分析", level=1)
     rows = [
         [c["name"], _clean_float(c["coef"]), _clean_float(c["se"]), _clean_float(c["t"]), _fmt_p_cell(c["p"]), _clean_float(c["vif"])]
         for c in regression.get("coefs", [])
@@ -210,8 +210,10 @@ def build_survey_report(result: dict, out_path: Path, title: str) -> None:
     doc = Document()
     doc.add_heading(title, level=0)
 
+    index = 1
     for key, builder in _SECTION_BUILDERS:
         if key in result:
-            builder(doc, result[key])
+            builder(doc, result[key], index)
+            index += 1
 
     doc.save(str(out_path))

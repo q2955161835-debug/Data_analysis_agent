@@ -222,6 +222,28 @@ def test_group_test_sentence_falls_back_to_pooled_df_when_df_key_absent():
     assert "t(58)" in sentence
 
 
+def test_section_numbering_is_contiguous_when_optional_sections_missing(tmp_path):
+    """result 只含 profile/descriptives/correlations（跳过 alpha、group_tests、regression）时，
+    分节序号必须连续为 1/2/3，不能因为各 _add_*_section 内部硬编码原始顺序号
+    （1/3/5）而在最终文档里断号。"""
+    df = _sample_df()
+    result = {
+        "profile": stats.profile(df),
+        "descriptives": stats.descriptives(df, ["q1", "q2", "q3", "score"]),
+        "correlations": stats.correlations(df, ["q1", "q2", "score"]),
+    }
+    out = tmp_path / "partial_gap.docx"
+    build_survey_report(result, out, title="t")
+    doc = Document(str(out))
+
+    assert _headings(doc) == [
+        "t",
+        "1. 样本概况",
+        "2. 描述性统计",
+        "3. 相关分析",
+    ]
+
+
 def test_regression_section_reports_r2(tmp_path):
     result = {
         "regression": {

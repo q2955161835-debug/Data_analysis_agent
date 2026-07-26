@@ -8,7 +8,7 @@ from app.models.deliverable import DeliverableVersion
 from app.models.project import Project
 from app.models.user import User
 from app.schemas import DeliverableOut
-from app.services.projects_fs import project_workdir
+from app.services.projects_fs import project_workdir, safe_name
 
 router = APIRouter(tags=["deliverables"])
 
@@ -66,7 +66,13 @@ def download_deliverable(
     )
     if row is None:
         raise HTTPException(status_code=404, detail="交付物不存在")
-    path = project_workdir(project_id) / "outputs" / row.filename
+    try:
+        # DeliverableVersion.filename 是自由字符串列，落库来源不止本链路；沿用
+        # files.get_output 同款 safe_name 校验，防止越出 outputs/ 读到项目外文件。
+        name = safe_name(row.filename)
+    except ValueError:
+        raise HTTPException(status_code=404, detail="文件不存在")
+    path = project_workdir(project_id) / "outputs" / name
     if not path.is_file():
         raise HTTPException(status_code=404, detail="文件不存在")
     media_type = _MEDIA_TYPES.get(row.kind)
