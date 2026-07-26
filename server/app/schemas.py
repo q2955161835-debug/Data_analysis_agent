@@ -1,3 +1,5 @@
+from datetime import datetime
+
 from pydantic import BaseModel, EmailStr, Field
 
 
@@ -59,3 +61,41 @@ class ModelConfigOut(BaseModel):
     api_base: str
     has_api_key: bool
     source: str  # "user" | "platform"
+
+
+class ConversationIn(BaseModel):
+    mode: str
+
+
+class ConversationOut(BaseModel):
+    id: int
+    project_id: int
+    mode: str
+    state: str
+    title: str
+    needs_human: bool
+    parent_conversation_id: int | None
+    fork_message_id: int | None
+
+
+class MessageOut(BaseModel):
+    id: int
+    role: str
+    content: str
+    meta: str
+    created_at: datetime
+
+
+class ForkIn(BaseModel):
+    message_id: int
+    mode: str
+
+
+class ChatIn(BaseModel):
+    content: str = Field(min_length=1, max_length=8000)
+
+
+class ChatOut(BaseModel):
+    user_message: MessageOut
+    assistant_message: MessageOut
+    conversation: ConversationOut
