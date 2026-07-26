@@ -67,3 +67,36 @@ def test_stdout_truncated(tmp_path):
     finally:
         session.kill()
     assert len(result["stdout"]) <= 20000
+
+
+def test_chinese_output_roundtrip(tmp_path):
+    from app.engine.sandbox import SandboxSession
+
+    session = SandboxSession(tmp_path)
+    try:
+        result = session.execute("print('中文')", cell_id=1)
+    finally:
+        session.kill()
+    assert result["ok"] is True
+    assert result["stdout"] == "中文\n"
+
+
+def test_chinese_literal_in_code(tmp_path):
+    from app.engine.sandbox import SandboxSession
+
+    session = SandboxSession(tmp_path)
+    try:
+        result = session.execute("df = {'性别': ['男', '女']}\nprint(df['性别'])", cell_id=1)
+    finally:
+        session.kill()
+    assert result["ok"] is True
+    assert "男" in result["stdout"]
+    assert "女" in result["stdout"]
+
+
+def test_kill_waits_for_process_exit(tmp_path):
+    from app.engine.sandbox import SandboxSession
+
+    session = SandboxSession(tmp_path)
+    session.kill()
+    assert session.alive() is False

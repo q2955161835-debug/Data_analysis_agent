@@ -16,7 +16,7 @@ class SandboxSession:
         self.outputs = workdir / "outputs"
         self.outputs.mkdir(parents=True, exist_ok=True)
         self.proc = subprocess.Popen(
-            [sys.executable, "-I", str(RUNNER), str(self.outputs)],
+            [sys.executable, "-I", "-X", "utf8=1", str(RUNNER), str(self.outputs)],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
             cwd=str(workdir), text=True, encoding="utf-8",
         )
@@ -50,6 +50,10 @@ class SandboxSession:
     def kill(self) -> None:
         try:
             self.proc.kill()
+        except Exception:
+            pass
+        try:
+            self.proc.wait(timeout=5)
         except Exception:
             pass
 
