@@ -130,3 +130,12 @@ class DeliverableOut(BaseModel):
     version: int
     note: str
     created_at: datetime
+
+
+class SurveyAnalysisIn(BaseModel):
+    filename: str
+    title: str = "问卷数据分析报告"
+    likert_items: list[str] = []
+    dv: str | None = None
+    ivs: list[str] = []
+    group_cols: list[str] = []

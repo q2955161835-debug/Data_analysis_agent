@@ -21,6 +21,7 @@ def create_app() -> FastAPI:
         return {"status": "ok"}
 
     from app.routers import (
+        analyses,
         auth,
         conversations,
         deliverables,
@@ -39,6 +40,7 @@ def create_app() -> FastAPI:
     application.include_router(files.router, prefix="/api")
     application.include_router(executions.router, prefix="/api")
     application.include_router(deliverables.router, prefix="/api")
+    application.include_router(analyses.router, prefix="/api")
     return application
 
 

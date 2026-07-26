@@ -1,0 +1,130 @@
+"""问卷分析链路端到端测试：种子数据 → 上传 → POST /analyses/survey → 校验摘要与交付物下载。"""
+
+import io
+
+import numpy as np
+import pandas as pd
+
+from tests.test_auth import auth_headers
+
+
+def _create_project(client, headers):
+    resp = client.post(
+        "/api/projects", json={"name": "问卷项目", "business_line": "survey"}, headers=headers
+    )
+    return resp.json()["id"]
+
+
+def _seed_csv_bytes() -> bytes:
+    # 固定种子构造：latent 驱动 q1..q5（小噪声，保证信度高）；score 由 q1 直接
+    # 线性驱动（叠加噪声），确保回归中 q1 系数显著，即便 q1/q2 因共享 latent
+    # 而高度共线。经验证（见实施记录）：alpha≈0.997，q1 的 p≈0.000。
+    rng = np.random.default_rng(42)
+    n = 200
+    latent = rng.normal(50, 10, n)
+    df = pd.DataFrame(
+        {
+            "q1": latent + rng.normal(0, 1, n),
+            "q2": latent + rng.normal(0, 1, n),
+            "q3": latent + rng.normal(0, 1, n),
+            "q4": latent + rng.normal(0, 1, n),
+            "q5": latent + rng.normal(0, 1, n),
+            "gender": rng.integers(0, 2, n),
+        }
+    )
+    df["score"] = 2 * df["q1"] + rng.normal(0, 5, n)
+    buf = io.StringIO()
+    df.to_csv(buf, index=False)
+    return buf.getvalue().encode("utf-8-sig")
+
+
+def _upload(client, headers, pid, filename="survey.csv") -> str:
+    resp = client.post(
+        f"/api/projects/{pid}/files",
+        files={"file": (filename, io.BytesIO(_seed_csv_bytes()), "text/csv")},
+        headers=headers,
+    )
+    assert resp.status_code == 201
+    return filename
+
+
+def _analysis_payload(filename: str) -> dict:
+    return {
+        "filename": filename,
+        "title": "问卷数据分析报告",
+        "likert_items": ["q1", "q2", "q3", "q4", "q5"],
+        "dv": "score",
+        "ivs": ["q1", "q2"],
+        "group_cols": ["gender"],
+    }
+
+
+def test_survey_analysis_end_to_end_creates_report_and_increments_version(client):
+    headers = auth_headers(client)
+    pid = _create_project(client, headers)
+    filename = _upload(client, headers, pid)
+
+    resp = client.post(
+        f"/api/projects/{pid}/analyses/survey", json=_analysis_payload(filename), headers=headers
+    )
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["summary"]["alpha"] > 0.7
+    coefs = {c["name"]: c for c in body["summary"]["regression"]["coefs"]}
+    assert coefs["q1"]["p"] < 0.05
+    assert body["deliverable"]["version"] == 1
+    assert body["warnings"] == []
+
+    did = body["deliverable"]["id"]
+    dl = client.get(f"/api/projects/{pid}/deliverables/{did}/download", headers=headers)
+    assert dl.status_code == 200
+    assert dl.content[:2] == b"PK"  # docx 是 zip 容器，字节以 PK 开头
+
+    resp2 = client.post(
+        f"/api/projects/{pid}/analyses/survey", json=_analysis_payload(filename), headers=headers
+    )
+    assert resp2.status_code == 200
+    assert resp2.json()["deliverable"]["version"] == 2
+
+
+def test_survey_analysis_missing_columns_422_lists_column_names(client):
+    headers = auth_headers(client)
+    pid = _create_project(client, headers)
+    filename = _upload(client, headers, pid)
+
+    payload = _analysis_payload(filename)
+    payload["ivs"] = ["not_a_column"]
+
+    resp = client.post(f"/api/projects/{pid}/analyses/survey", json=payload, headers=headers)
+
+    assert resp.status_code == 422
+    assert "not_a_column" in resp.json()["detail"]
+
+
+def test_survey_analysis_missing_file_422(client):
+    headers = auth_headers(client)
+    pid = _create_project(client, headers)
+
+    resp = client.post(
+        f"/api/projects/{pid}/analyses/survey",
+        json=_analysis_payload("missing.csv"),
+        headers=headers,
+    )
+
+    assert resp.status_code == 422
+
+
+def test_survey_analysis_other_users_project_404(client):
+    headers_a = auth_headers(client, email="a@test.com")
+    headers_b = auth_headers(client, email="b@test.com")
+    pid = _create_project(client, headers_a)
+    filename = _upload(client, headers_a, pid)
+
+    resp = client.post(
+        f"/api/projects/{pid}/analyses/survey",
+        json=_analysis_payload(filename),
+        headers=headers_b,
+    )
+
+    assert resp.status_code == 404
