@@ -38,13 +38,21 @@ def _load_dataframe(path: Path) -> pd.DataFrame:
             return pd.read_csv(path, encoding="utf-8-sig")
         except UnicodeDecodeError:
             return pd.read_csv(path, encoding="gbk")
-    except (UnicodeDecodeError, pd.errors.ParserError, pd.errors.EmptyDataError) as exc:
-        # UnicodeDecodeError / ParserError / EmptyDataError 均是 ValueError 的
-        # 子类（pandas 内部如此设计），若不在此处拦截，会被 run_survey_analysis
-        # 的 `except ValueError: raise` 原样放行，绕过下面 `except Exception ->
-        # ValueError("无法解析数据文件")` 的中文翻译，把英文库内部消息经
-        # routers/analyses.py 的 detail=str(exc) 直接暴露给前端。utf-8-sig 解码
-        # 失败回退 gbk 后若仍解码失败，同样落在这个 try 内，一并覆盖。
+    except Exception as exc:  # noqa: BLE001 - 故意收口为 except Exception，不再
+        # 枚举 pandas/openpyxl 内部异常子类：真正读取阶段可能抛出的异常类型面
+        # 很宽，既有 ValueError 子类（UnicodeDecodeError/ParserError/
+        # EmptyDataError），也有裸 ValueError（例如 pd.read_excel 对空字节流或
+        # 非 Excel 内容抛出的 "Excel file format cannot be determined, you must
+        # specify an engine manually."），还有非 ValueError（如损坏 xlsx 触发的
+        # zipfile.BadZipFile）。枚举子类的白名单式过滤天然会漏未列举到的类型，
+        # 一旦漏网就会绕过这里的中文翻译，直接经 routers/analyses.py 的
+        # detail=str(exc) 把英文库内部消息暴露给前端（历史教训：上一轮就只枚举
+        # 了三个子类，漏掉了 pd.read_excel 对空/非法内容抛出的裸 ValueError）。
+        # 收口为 except Exception 后，本函数对外只可能抛出自己策划的三句中文
+        # （"文件不存在"、"仅支持 .xlsx 与 .csv 文件"、"无法解析数据文件"），与
+        # 触发的具体底层异常类型无关，调用方无需再做任何异常类型判断。
+        # utf-8-sig 解码失败回退 gbk 后若仍解码失败，同样落在这个 try 内，一并
+        # 覆盖。
         raise ValueError("无法解析数据文件") from exc
 
 
@@ -96,15 +104,10 @@ def run_survey_analysis(db: Session, user: User, project: Project, params: Surve
     if not path.is_file():
         raise ValueError("文件不存在")
 
-    try:
-        df = _load_dataframe(path)
-    except ValueError:
-        raise
-    except Exception as exc:  # noqa: BLE001 - 已通过后缀白名单的 .xlsx/.csv 仍可能
-        # 因内容本身损坏而在真正读取时抛出非 ValueError 异常（例如损坏 xlsx 触发
-        # 的 zipfile.BadZipFile、非法内容触发的 pandas/openpyxl 内部异常）；统一
-        # 转成中文 ValueError，保证文件级错误恒定落 422 而不是未处理的 500。
-        raise ValueError("无法解析数据文件") from exc
+    # _load_dataframe 内部已把读取阶段的一切异常（无论是 ValueError 子类还是
+    # 非 ValueError，如损坏 xlsx 触发的 zipfile.BadZipFile）统一收口为中文
+    # ValueError，此处无需再包一层 try/except 兜底转换。
+    df = _load_dataframe(path)
 
     missing = [c for c in _referenced_columns(params) if c not in df.columns]
     if missing:
@@ -126,9 +129,17 @@ def run_survey_analysis(db: Session, user: User, project: Project, params: Surve
 
     if len(params.likert_items) >= 2:
         try:
-            alpha = _safe_float(stats.cronbach_alpha(df[params.likert_items]))
+            raw_alpha = stats.cronbach_alpha(df[params.likert_items])
+            alpha = _safe_float(raw_alpha)
             result["alpha"] = alpha
             summary["alpha"] = alpha
+            if alpha is None:
+                # cronbach_alpha 未抛异常，但结果本身是 NaN/inf（例如 Likert 列
+                # 含 inf，方差运算静默产出 NaN），_safe_float 把它归一为 None。
+                # 归一不等于"这一步没出问题"：若不额外记一条 warning，前端只能
+                # 看到 alpha=null 却没有任何解释，与 cronbach_alpha 直接抛异常
+                # 时（下面 except 分支会记 "信度分析：..."）体验不一致。
+                warnings.append("信度分析：Cronbach's α 无法计算（数据不满足计算条件）")
         except Exception as exc:  # noqa: BLE001
             warnings.append(f"信度分析：{exc}")
 

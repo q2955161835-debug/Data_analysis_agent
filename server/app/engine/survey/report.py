@@ -105,7 +105,8 @@ def _add_alpha_section(doc, alpha: float | None, index: int) -> None:
     # 依赖具体数值大小的判断语建立在无意义的 NaN 之上，也避免正文出现 "α = nan"。
     alpha = _clean_float(alpha)
     if alpha is None:
-        doc.add_paragraph("Cronbach's α 无法计算（数据不足或方差退化）。")
+        # 不臆测具体成因（样本量不足/方差退化/含 inf 等均可能触发），只陈述结果。
+        doc.add_paragraph("Cronbach's α 无法计算（数据不满足计算条件）。")
         return
     if alpha >= 0.8:
         judgment = "良好"

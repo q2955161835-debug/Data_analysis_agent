@@ -249,6 +249,71 @@ def test_survey_analysis_unclosed_quote_csv_returns_422_parse_error(client):
     assert resp.json()["detail"] == "无法解析数据文件"
 
 
+def test_survey_analysis_zero_byte_xlsx_upload_returns_422_parse_error(client):
+    # 0 字节 .xlsx（截断/失败上传的常见真实场景）：pd.read_excel 对空字节流抛出的
+    # 是裸 ValueError("Excel file format cannot be determined, you must specify
+    # an engine manually.")——不属于 (UnicodeDecodeError, ParserError,
+    # EmptyDataError) 任何一个子类，若 _load_dataframe 仍靠枚举子类兜底，这个
+    # 裸 ValueError 会逃出 _load_dataframe，被 run_survey_analysis 的
+    # `except ValueError: raise` 原样放行，经 routers/analyses.py 的
+    # detail=str(exc) 把英文库内部消息直接暴露给前端。
+    headers = auth_headers(client)
+    pid = _create_project(client, headers)
+    filename = "empty.xlsx"
+    resp = client.post(
+        f"/api/projects/{pid}/files",
+        files={
+            "file": (
+                filename,
+                io.BytesIO(b""),
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            )
+        },
+        headers=headers,
+    )
+    assert resp.status_code == 201
+
+    resp = client.post(
+        f"/api/projects/{pid}/analyses/survey",
+        json=_analysis_payload(filename),
+        headers=headers,
+    )
+
+    assert resp.status_code == 422
+    assert resp.json()["detail"] == "无法解析数据文件"
+
+
+def test_survey_analysis_plaintext_disguised_as_xlsx_returns_422_parse_error(client):
+    # 纯文本/csv 内容改名为 .xlsx 上传：同样触发 pd.read_excel 的裸
+    # ValueError("Excel file format cannot be determined, ...")，与 0 字节场景
+    # 是同一个逃逸路径的两种常见用户误操作复现，必须落同一句中文文案。
+    headers = auth_headers(client)
+    pid = _create_project(client, headers)
+    filename = "renamed.xlsx"
+    plaintext_bytes = b"q1,q2\n1,2\n3,4\n"
+    resp = client.post(
+        f"/api/projects/{pid}/files",
+        files={
+            "file": (
+                filename,
+                io.BytesIO(plaintext_bytes),
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            )
+        },
+        headers=headers,
+    )
+    assert resp.status_code == 201
+
+    resp = client.post(
+        f"/api/projects/{pid}/analyses/survey",
+        json=_analysis_payload(filename),
+        headers=headers,
+    )
+
+    assert resp.status_code == 422
+    assert resp.json()["detail"] == "无法解析数据文件"
+
+
 def _sparse_likert_csv_bytes() -> bytes:
     # q1/q2 几乎全为空（仅 2 行同时非空 <3），触发 cronbach_alpha 内部 ValueError；
     # x1/x2/grp/y 完全填充，保证其余步骤（描述统计/差异检验/相关/回归）能正常完成，
@@ -309,6 +374,61 @@ def test_survey_analysis_step_failure_recorded_as_warning_without_aborting_chain
     dl = client.get(f"/api/projects/{pid}/deliverables/{did}/download", headers=headers)
     assert dl.status_code == 200
     assert dl.content[:2] == b"PK"
+
+
+def _inf_likert_csv_bytes() -> bytes:
+    # q1 中混入一个 inf：cronbach_alpha 内部不会因此抛异常（total_var/方差运算
+    # 静默产出 nan），chain.py 用 _safe_float 把这个 nan 归一为 None——但归一
+    # 本身不等于"这一步没出问题"，若不额外记一条 warning，前端只会看到
+    # alpha=null，却拿不到任何解释，和 cronbach_alpha 抛异常时（会记
+    # "信度分析：..."）的用户体验不一致。
+    rng = np.random.default_rng(11)
+    n = 30
+    q1 = rng.integers(1, 6, n).astype(float)
+    q1[5] = np.inf
+    q2 = rng.integers(1, 6, n).astype(float)
+    df = pd.DataFrame(
+        {
+            "q1": q1,
+            "q2": q2,
+            "x1": rng.normal(0, 1, n),
+            "x2": rng.normal(0, 1, n),
+            "grp": rng.integers(0, 2, n),
+        }
+    )
+    df["y"] = 2 * df["x1"] + rng.normal(0, 1, n)
+    buf = io.StringIO()
+    df.to_csv(buf, index=False)
+    return buf.getvalue().encode("utf-8-sig")
+
+
+def test_survey_analysis_alpha_non_finite_records_warning(client):
+    headers = auth_headers(client)
+    pid = _create_project(client, headers)
+    filename = "inf_likert.csv"
+    resp = client.post(
+        f"/api/projects/{pid}/files",
+        files={"file": (filename, io.BytesIO(_inf_likert_csv_bytes()), "text/csv")},
+        headers=headers,
+    )
+    assert resp.status_code == 201
+
+    payload = {
+        "filename": filename,
+        "title": "问卷数据分析报告",
+        "likert_items": ["q1", "q2"],
+        "dv": "y",
+        "ivs": ["x1", "x2"],
+        "group_cols": ["grp"],
+    }
+    resp = client.post(f"/api/projects/{pid}/analyses/survey", json=payload, headers=headers)
+
+    assert resp.status_code == 200
+    body = resp.json()
+    # alpha 被归一为 None（而不是异常中断），但必须有对应的 warnings 说明，
+    # 不能让前端只看到 alpha=null 却毫无解释。
+    assert body["summary"]["alpha"] is None
+    assert any("信度分析" in w for w in body["warnings"])
 
 
 def test_survey_analysis_other_users_project_404(client):
