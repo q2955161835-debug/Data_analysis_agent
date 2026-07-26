@@ -1,0 +1,36 @@
+# 环境变量真账本（禁止提交）
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+*.egg-info/
+
+# Node
+node_modules/
+.next/
+dist/
+out/
+
+# Tauri / Rust
+apps/desktop/src-tauri/target/
+
+# 数据与密钥（用户数据禁止入库）
+data/
+uploads/
+*.sqlite
+*.db
+secrets/
+
+# 系统
+.DS_Store
+Thumbs.db
+
+# 临时
+try/*.tmp
+*.log
