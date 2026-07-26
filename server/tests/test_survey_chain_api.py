@@ -116,9 +116,9 @@ def test_survey_analysis_missing_file_422(client):
 
 
 def test_survey_analysis_xls_upload_returns_422_not_500(client):
-    # .xls（旧版 Excel/问卷星默认导出格式）读取需要 xlrd，项目未声明该依赖也未安装；
-    # 文件级读取失败必须统一转为 ValueError → 422，不能让 ImportError 等非 ValueError
-    # 异常穿透路由层的 except ValueError 变成未处理的 500。
+    # .xls（旧版 Excel/问卷星默认导出格式）不在后缀白名单（仅 .xlsx/.csv）内，
+    # _load_dataframe 必须在触碰 pandas 读取逻辑之前就确定性地拒绝，而不是依赖
+    # pd.read_csv 对二进制内容“大概率失败”这种不确定行为。
     headers = auth_headers(client)
     pid = _create_project(client, headers)
     filename = "survey.xls"
@@ -138,6 +138,38 @@ def test_survey_analysis_xls_upload_returns_422_not_500(client):
     )
 
     assert resp.status_code == 422
+    assert resp.json()["detail"] == "仅支持 .xlsx 与 .csv 文件"
+
+
+def test_survey_analysis_corrupt_xlsx_upload_returns_422_parse_error(client):
+    # 后缀通过白名单（.xlsx）但内容本身损坏：pd.read_excel 触发的是非 ValueError
+    # 异常（zipfile.BadZipFile），须验证 chain.py 的 `except Exception → raise
+    # ValueError("无法解析数据文件")` 分支被实际覆盖，而不是仅靠后缀白名单分支通过。
+    headers = auth_headers(client)
+    pid = _create_project(client, headers)
+    filename = "bad.xlsx"
+    bad_xlsx_bytes = b"PK\x03\x04" + b"\x00" * 200
+    resp = client.post(
+        f"/api/projects/{pid}/files",
+        files={
+            "file": (
+                filename,
+                io.BytesIO(bad_xlsx_bytes),
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            )
+        },
+        headers=headers,
+    )
+    assert resp.status_code == 201
+
+    resp = client.post(
+        f"/api/projects/{pid}/analyses/survey",
+        json=_analysis_payload(filename),
+        headers=headers,
+    )
+
+    assert resp.status_code == 422
+    assert resp.json()["detail"] == "无法解析数据文件"
 
 
 def _sparse_likert_csv_bytes() -> bytes:

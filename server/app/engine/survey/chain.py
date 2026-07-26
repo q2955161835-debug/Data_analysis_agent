@@ -20,11 +20,16 @@ from app.services import audit
 from app.services.projects_fs import project_workdir, safe_name
 
 
+_SUPPORTED_SUFFIXES = {".xlsx", ".csv"}
+
+
 def _load_dataframe(path: Path) -> pd.DataFrame:
-    # 仅支持计划声明的 .xlsx（openpyxl）与 .csv；不支持 .xls —— 该格式需要 xlrd，
-    # 项目依赖（pyproject Tech Stack）未声明也未安装该包。.xls 文件会落入下方 CSV
-    # 分支尝试解析并大概率失败，由调用方统一转成 ValueError（422），而不是
-    # 未捕获的 ImportError（500）。
+    # 仅支持计划声明的 .xlsx（openpyxl）与 .csv；显式后缀白名单拒绝其余一切后缀
+    # （包括 .xls —— 该格式需要 xlrd，项目依赖（pyproject Tech Stack）未声明也未
+    # 安装该包），确定性地落中文 ValueError（422），不依赖“大概率解析失败”这种
+    # 押注在 pd.read_csv 对任意二进制内容行为上的不确定路径。
+    if path.suffix.lower() not in _SUPPORTED_SUFFIXES:
+        raise ValueError("仅支持 .xlsx 与 .csv 文件")
     if path.suffix.lower() == ".xlsx":
         return pd.read_excel(path)
     try:
@@ -85,9 +90,10 @@ def run_survey_analysis(db: Session, user: User, project: Project, params: Surve
         df = _load_dataframe(path)
     except ValueError:
         raise
-    except Exception as exc:  # noqa: BLE001 - 任何非 ValueError 的读取失败一律转成
-        # 中文 ValueError，保证文件级错误恒定落 422 而不是穿透成未处理的 500
-        # （例如 .xls 缺 xlrd 依赖时的 ImportError、损坏 xlsx 的 zipfile.BadZipFile）。
+    except Exception as exc:  # noqa: BLE001 - 已通过后缀白名单的 .xlsx/.csv 仍可能
+        # 因内容本身损坏而在真正读取时抛出非 ValueError 异常（例如损坏 xlsx 触发
+        # 的 zipfile.BadZipFile、非法内容触发的 pandas/openpyxl 内部异常）；统一
+        # 转成中文 ValueError，保证文件级错误恒定落 422 而不是未处理的 500。
         raise ValueError("无法解析数据文件") from exc
 
     missing = [c for c in _referenced_columns(params) if c not in df.columns]
