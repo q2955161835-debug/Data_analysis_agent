@@ -1,3 +1,6 @@
+import threading
+import time
+
 from tests.test_auth import auth_headers
 
 
@@ -100,3 +103,57 @@ def test_matplotlib_images_and_output_download(client):
 
     dl = client.get(f"/api/projects/{pid}/outputs/{images[0]}", headers=headers)
     assert dl.status_code == 200
+
+
+def test_project_lock_serializes_concurrent_session_execute(client):
+    """回归：同项目并发调用必须串行访问共享 SandboxSession.execute，不能交错读写同一
+    子进程的 stdin/stdout 管道（否则 A 可能读走 B 的结果行，或把 B 误判超时并 kill
+    掉正在执行的会话）。直接驱动 executions 路由内的 `_project_lock` + 共享
+    `SandboxSession`，绕开与本缺陷无关的、TestClient 共享内存 SQLite 连接在真并发
+    HTTP 请求下的既有不稳定性（`get_current_user` 的 `db.get` 偶发查不到用户）。
+    """
+    from app.engine.sandbox import manager
+    from app.routers.executions import _project_lock
+    from app.services.projects_fs import project_workdir
+
+    headers = auth_headers(client)
+    pid = _create_project(client, headers)
+
+    # 预热：确保沙箱子进程已启动，避免冷启动（首次 import pandas/matplotlib）拖慢计时窗口。
+    warm = client.post(f"/api/projects/{pid}/executions", json={"code": "1"}, headers=headers)
+    assert warm.status_code == 201
+
+    guard = threading.Lock()
+    state = {"concurrent": 0, "max_concurrent": 0}
+
+    def run_once(code: str) -> dict:
+        with _project_lock(pid):
+            session = manager.get(pid, project_workdir(pid))
+            with guard:
+                state["concurrent"] += 1
+                state["max_concurrent"] = max(state["max_concurrent"], state["concurrent"])
+            try:
+                time.sleep(0.1)  # 放大并发窗口，若锁失效则两线程会在此重叠
+                cell_id = int(time.time() * 1000) % 10**9
+                return session.execute(code, cell_id, timeout=5)
+            finally:
+                with guard:
+                    state["concurrent"] -= 1
+
+    results: list = []
+
+    def _call(code: str) -> None:
+        results.append(run_once(code))
+
+    t1 = threading.Thread(target=_call, args=("print('A')",))
+    t2 = threading.Thread(target=_call, args=("print('B')",))
+    t1.start()
+    t2.start()
+    t1.join(timeout=15)
+    t2.join(timeout=15)
+
+    assert len(results) == 2
+    assert state["max_concurrent"] == 1, "并发窗口内出现重叠调用，per-project 锁未生效"
+    assert all(r["ok"] for r in results), results
+    # 结果没有被交错错配：各自读到自己提交的那一行。
+    assert {r["stdout"] for r in results} == {"A\n", "B\n"}

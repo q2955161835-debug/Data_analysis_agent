@@ -1,5 +1,6 @@
 import json
 import math
+import threading
 import time
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -16,6 +17,22 @@ from app.services import audit, quota
 from app.services.projects_fs import project_workdir
 
 router = APIRouter(tags=["executions"])
+
+# 同一项目的 SandboxSession 是跨请求共享的持久子进程（单条 stdin/stdout 管道）。
+# sync 端点跑在 Starlette 线程池中，若不串行化，同项目并发请求会交错读写同一管道，
+# 导致结果错配、误判超时并 kill 掉正在执行的另一个请求。按 project_id 分锁，
+# 串行化“取会话 + 执行”整体，避免线程 A 拿到的会话被线程 B 的超时处理 kill 后复用。
+_project_locks: dict[int, threading.Lock] = {}
+_project_locks_guard = threading.Lock()
+
+
+def _project_lock(project_id: int) -> threading.Lock:
+    with _project_locks_guard:
+        lock = _project_locks.get(project_id)
+        if lock is None:
+            lock = threading.Lock()
+            _project_locks[project_id] = lock
+        return lock
 
 
 def _owned_project(db: Session, user: User, project_id: int) -> Project:
@@ -51,9 +68,10 @@ def run_execution(
     if usage.sandbox_seconds_used >= usage.sandbox_seconds_budget:
         raise HTTPException(status_code=402, detail="本月沙箱配额不足")
 
-    session = manager.get(project_id, project_workdir(project_id))
-    cell_id = int(time.time() * 1000) % 10**9
-    result = session.execute(payload.code, cell_id, timeout=payload.timeout)
+    with _project_lock(project_id):
+        session = manager.get(project_id, project_workdir(project_id))
+        cell_id = int(time.time() * 1000) % 10**9
+        result = session.execute(payload.code, cell_id, timeout=payload.timeout)
 
     if result["timeout"]:
         status = "timeout"
