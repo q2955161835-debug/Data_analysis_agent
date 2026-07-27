@@ -12,6 +12,7 @@ from app.schemas import (
     ChatOut,
     ConversationIn,
     ConversationOut,
+    DbId,
     ForkIn,
     MessageOut,
 )
@@ -59,7 +60,7 @@ def _owned_conversation(db: Session, user: User, cid: int) -> Conversation:
 
 @router.post("/projects/{project_id}/conversations", response_model=ConversationOut, status_code=201)
 def create_conversation(
-    project_id: int,
+    project_id: DbId,
     payload: ConversationIn,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -76,7 +77,7 @@ def create_conversation(
 
 @router.get("/projects/{project_id}/conversations", response_model=list[ConversationOut])
 def list_conversations(
-    project_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)
+    project_id: DbId, user: User = Depends(get_current_user), db: Session = Depends(get_db)
 ) -> list[ConversationOut]:
     _owned_project(db, user, project_id)
     rows = db.query(Conversation).filter_by(project_id=project_id).order_by(Conversation.id).all()
@@ -85,7 +86,7 @@ def list_conversations(
 
 @router.get("/conversations/{cid}", response_model=ConversationOut)
 def get_conversation(
-    cid: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)
+    cid: DbId, user: User = Depends(get_current_user), db: Session = Depends(get_db)
 ) -> ConversationOut:
     conv = _owned_conversation(db, user, cid)
     return _conv_out(conv)
@@ -93,7 +94,7 @@ def get_conversation(
 
 @router.get("/conversations/{cid}/messages", response_model=list[MessageOut])
 def list_messages(
-    cid: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)
+    cid: DbId, user: User = Depends(get_current_user), db: Session = Depends(get_db)
 ) -> list[MessageOut]:
     conv = _owned_conversation(db, user, cid)
     rows = db.query(Message).filter_by(conversation_id=conv.id).order_by(Message.id).all()
@@ -102,7 +103,7 @@ def list_messages(
 
 @router.post("/conversations/{cid}/messages", response_model=ChatOut)
 def post_message(
-    cid: int,
+    cid: DbId,
     payload: ChatIn,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -132,7 +133,7 @@ def post_message(
 
 @router.post("/conversations/{cid}/fork", response_model=ConversationOut, status_code=201)
 def fork_conversation(
-    cid: int,
+    cid: DbId,
     payload: ForkIn,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),

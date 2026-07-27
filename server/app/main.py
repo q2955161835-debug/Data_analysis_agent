@@ -173,6 +173,26 @@ def create_app() -> FastAPI:
             return Response(status_code=exc.status_code, headers=headers)
         return SafeJSONResponse({"detail": exc.detail}, status_code=exc.status_code, headers=headers)
 
+    # 全局兜底：第七轮复审新增的最后一道防线。前两道防线（input 侧 schemas.py
+    # 的 SafeText/DbId 约束、output 侧 SafeJSONResponse 渲染阶段兜底）都只能
+    # 覆盖"已经发现的出口"；哪怕本轮把 C1/C2 都堵上，仍不能保证不存在尚未发现
+    # 的第三类出口。这个处理器不修复任何具体缺陷，只保证一旦真有异常漏网，
+    # 客户端拿到的也是合法 JSON + 中文提示，而不是 Starlette 出厂的
+    # text/plain "Internal Server Error"，同时服务端留一份完整堆栈供排查。
+    #
+    # 注册顺序不影响优先级：Starlette 按异常类型做精确到最具体基类的匹配，
+    # StarletteHTTPException/RequestValidationError 各自的处理器命中时优先于
+    # 这个通用 Exception 处理器，不会被这里吞掉（HTTPException 是
+    # StarletteHTTPException 的子类，同样命中更具体的那个处理器）。
+    #
+    # 注意：FastAPI 的 TestClient 默认 raise_server_exceptions=True，会在
+    # ASGI 层直接把异常重新抛给测试代码，根本不会走到这个处理器——测试这条
+    # 路径必须显式传 raise_server_exceptions=False。
+    @application.exception_handler(Exception)
+    async def _unhandled_exception_handler(request: Request, exc: Exception) -> Response:
+        logger.exception("未处理异常: %s %s", request.method, request.url.path)
+        return SafeJSONResponse({"detail": "服务器内部错误，请稍后重试"}, status_code=500)
+
     @application.exception_handler(RequestValidationError)
     async def _safe_validation_exception_handler(
         request: Request, exc: RequestValidationError

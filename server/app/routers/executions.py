@@ -12,7 +12,7 @@ from app.engine.sandbox import manager
 from app.models.execution import CellExecution
 from app.models.project import Project
 from app.models.user import User
-from app.schemas import ExecuteIn, ExecutionOut
+from app.schemas import DbId, ExecuteIn, ExecutionOut
 from app.services import audit, quota
 from app.services.projects_fs import project_workdir
 
@@ -57,7 +57,7 @@ def _out(row: CellExecution) -> ExecutionOut:
 
 @router.post("/projects/{project_id}/executions", response_model=ExecutionOut, status_code=201)
 def run_execution(
-    project_id: int,
+    project_id: DbId,
     payload: ExecuteIn,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -124,7 +124,7 @@ def run_execution(
 
 @router.get("/projects/{project_id}/executions", response_model=list[ExecutionOut])
 def list_executions(
-    project_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)
+    project_id: DbId, user: User = Depends(get_current_user), db: Session = Depends(get_db)
 ) -> list[ExecutionOut]:
     _owned_project(db, user, project_id)
     rows = (

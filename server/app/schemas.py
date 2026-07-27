@@ -15,6 +15,17 @@ from app.core.text import xml_safe
 # 就得到正常响应，而不必仅靠 main.py 的输出侧兜底才不至于 500。
 SafeText = Annotated[str, BeforeValidator(lambda v: xml_safe(v) if isinstance(v, str) else v)]
 
+# 数据库自增主键/外键统一走这个受约束整数类型：SQLite 的 INTEGER 列底层是有符号
+# 64 位（对应 sqlite3 C API 的 sqlite3_int64），Python int 本身无界，超出 int64
+# 范围的整数（2**63、2**64、10**20 等）传给 sqlite3 cursor.execute 时驱动层抛
+# OverflowError（"Python int too large to convert to SQLite INTEGER"），这个异常
+# 发生在路由函数体内的 db 查询语句里，早于任何 HTTPException 包装，main.py 的
+# 处理器够不着，裸 500（第七轮复审 C2，约 13 个路由的 {project_id}/
+# {conversation_id}/{deliverable_id} 路径参数与 ForkIn.message_id 共享同一出口）。
+# 下界 ge=1：自增主键从不会是 0 或负数，收紧下界不影响任何合法请求，能让 -1 这类
+# 输入也在这里落 422 而不是先浪费一次数据库查询再回 404。
+DbId = Annotated[int, Field(ge=1, le=9223372036854775807)]
+
 
 class RegisterIn(BaseModel):
     email: EmailStr
@@ -24,7 +35,12 @@ class RegisterIn(BaseModel):
 
 class LoginIn(BaseModel):
     email: EmailStr
-    password: str
+    # 与 RegisterIn.password 对齐补 max_length：pydantic-core 只对带约束的 str
+    # 做 unicode 合法性校验（string_unicode），裸 str 放行孤立代理码点
+    # （U+D800-U+DFFF），一旦落到 core/security.py 的 password.encode("utf-8")
+    # 就是 UnicodeEncodeError 裸 500——这是全项目唯一一个无约束的凭据字段
+    # （第七轮复审 C1）。补上约束后非法码点在这里就落 422，而不是钻进路由体。
+    password: str = Field(max_length=128)
 
 
 class UserOut(BaseModel):
@@ -124,7 +140,7 @@ class MessageOut(BaseModel):
 
 
 class ForkIn(BaseModel):
-    message_id: int
+    message_id: DbId
     mode: str
 
 

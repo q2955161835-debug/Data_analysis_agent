@@ -8,7 +8,7 @@ from app.core.db import get_db
 from app.deps import get_current_user
 from app.models.project import Project
 from app.models.user import User
-from app.schemas import FileOut
+from app.schemas import DbId, FileOut
 from app.services import audit
 from app.services.projects_fs import MAX_UPLOAD_BYTES, project_workdir, safe_name
 
@@ -28,7 +28,7 @@ def _owned_project(db: Session, user: User, project_id: int) -> Project:
 
 @router.post("/projects/{project_id}/files", response_model=FileOut, status_code=201)
 async def upload_file(
-    project_id: int,
+    project_id: DbId,
     file: UploadFile,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -79,7 +79,7 @@ async def upload_file(
 
 @router.get("/projects/{project_id}/files", response_model=list[FileOut])
 def list_files(
-    project_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)
+    project_id: DbId, user: User = Depends(get_current_user), db: Session = Depends(get_db)
 ) -> list[FileOut]:
     _owned_project(db, user, project_id)
     uploads = project_workdir(project_id) / "uploads"
@@ -93,7 +93,7 @@ def list_files(
 
 @router.get("/projects/{project_id}/outputs/{filename}")
 def get_output(
-    project_id: int,
+    project_id: DbId,
     filename: str,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),

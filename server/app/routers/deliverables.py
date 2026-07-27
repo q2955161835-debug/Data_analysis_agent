@@ -7,7 +7,7 @@ from app.deps import get_current_user
 from app.models.deliverable import DeliverableVersion
 from app.models.project import Project
 from app.models.user import User
-from app.schemas import DeliverableOut
+from app.schemas import DbId, DeliverableOut
 from app.services.projects_fs import project_workdir, safe_name
 
 router = APIRouter(tags=["deliverables"])
@@ -39,7 +39,7 @@ def _out(row: DeliverableVersion) -> DeliverableOut:
 
 @router.get("/projects/{project_id}/deliverables", response_model=list[DeliverableOut])
 def list_deliverables(
-    project_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)
+    project_id: DbId, user: User = Depends(get_current_user), db: Session = Depends(get_db)
 ) -> list[DeliverableOut]:
     _owned_project(db, user, project_id)
     rows = (
@@ -53,8 +53,8 @@ def list_deliverables(
 
 @router.get("/projects/{project_id}/deliverables/{deliverable_id}/download")
 def download_deliverable(
-    project_id: int,
-    deliverable_id: int,
+    project_id: DbId,
+    deliverable_id: DbId,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> FileResponse:

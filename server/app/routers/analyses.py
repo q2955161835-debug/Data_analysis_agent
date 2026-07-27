@@ -6,7 +6,7 @@ from app.deps import get_current_user
 from app.engine.survey.chain import run_survey_analysis
 from app.models.project import Project
 from app.models.user import User
-from app.schemas import SurveyAnalysisIn
+from app.schemas import DbId, SurveyAnalysisIn
 
 router = APIRouter(tags=["analyses"])
 
@@ -20,7 +20,7 @@ def _owned_project(db: Session, user: User, project_id: int) -> Project:
 
 @router.post("/projects/{project_id}/analyses/survey")
 def run_survey_analysis_endpoint(
-    project_id: int,
+    project_id: DbId,
     payload: SurveyAnalysisIn,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),

@@ -5,7 +5,7 @@ from app.core.db import get_db
 from app.deps import get_current_user
 from app.models.project import BUSINESS_LINES, Project
 from app.models.user import User
-from app.schemas import ProjectIn, ProjectOut
+from app.schemas import DbId, ProjectIn, ProjectOut
 from app.services import audit
 
 router = APIRouter(prefix="/projects", tags=["projects"])
@@ -34,7 +34,7 @@ def list_projects(user: User = Depends(get_current_user), db: Session = Depends(
 
 
 @router.get("/{project_id}", response_model=ProjectOut)
-def get_project(project_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> ProjectOut:
+def get_project(project_id: DbId, user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> ProjectOut:
     project = db.query(Project).filter_by(id=project_id, user_id=user.id).first()
     if project is None:
         raise HTTPException(status_code=404, detail="项目不存在")
