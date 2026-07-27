@@ -1,4 +1,6 @@
 import json
+import logging
+import math
 from pathlib import Path
 
 from fastapi import FastAPI, Request
@@ -8,6 +10,85 @@ from fastapi.responses import JSONResponse
 from fastapi.utils import is_body_allowed_for_status_code
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.responses import Response
+
+logger = logging.getLogger(__name__)
+
+# 校验错误里 loc 命中这些字段名时，回显的 input 原文会被替换掉——凭据不能进响应体
+# （也不能进任何记录响应体的访问日志）。见第六轮复审 I3：POST /auth/register 密码
+# 过短、ModelConfigIn.api_key 校验失败时，pydantic 默认把用户提交的原始明文塞进
+# exc.errors() 的 input 字段，被 main.py 原样回显给客户端。
+_SENSITIVE_FIELD_NAMES = {"password", "api_key"}
+_REDACTED_PLACEHOLDER = "<已隐藏>"
+_TRUNCATED_PLACEHOLDER = "<深层结构已省略>"
+_MAX_JSON_SAFE_DEPTH = 20
+
+
+def _json_safe(value, depth: int = 0, redact_keys: bool = False):
+    """递归做一次"JSON 安全归一"：非有限 float（NaN/Infinity/-Infinity）归一为
+    None（与 pydantic 默认的 ser_json_inf_nan="null" 语义一致，避免走
+    json.dumps(allow_nan=False) 直接抛 ValueError）；bytes 转 repr；嵌套深度超过
+    阈值时截断为占位字符串，防止 json.dumps/jsonable_encoder 在攻击者构造的深层
+    结构上无限递归导致 RecursionError（第六轮复审 C1 实测：2000 层嵌套 JSON 经
+    jsonable_encoder 递归 RecursionError → 裸 500；stdlib json.loads 本身能解析
+    2000 层，问题出在下游递归处理，不在解析阶段）。
+
+    本函数自身的递归深度以 _MAX_JSON_SAFE_DEPTH 为界（到界即返回占位符不再往下
+    递归），因此无论输入嵌套多深，本函数调用栈都不会超过这个深度，不会被输入牵着
+    递归到 RecursionError。
+
+    redact_keys=True 时，额外递归替换 dict 中键名命中 _SENSITIVE_FIELD_NAMES 的
+    值（第六轮复审 I3）——只在校验错误处理器里开启，不影响正常业务响应。"""
+    if isinstance(value, float):
+        if math.isnan(value) or math.isinf(value):
+            return None
+        return value
+    if isinstance(value, dict):
+        if depth >= _MAX_JSON_SAFE_DEPTH:
+            return _TRUNCATED_PLACEHOLDER
+        result = {}
+        for k, v in value.items():
+            key_str = k if isinstance(k, str) else str(k)
+            if redact_keys and key_str in _SENSITIVE_FIELD_NAMES:
+                result[key_str] = _REDACTED_PLACEHOLDER
+            else:
+                result[key_str] = _json_safe(v, depth + 1, redact_keys)
+        return result
+    if isinstance(value, (list, tuple)):
+        if depth >= _MAX_JSON_SAFE_DEPTH:
+            return _TRUNCATED_PLACEHOLDER
+        return [_json_safe(v, depth + 1, redact_keys) for v in value]
+    if isinstance(value, bytes):
+        return repr(value)
+    return value
+
+
+def _sanitize_validation_errors(errors: list) -> list:
+    """pydantic 校验失败的 exc.errors() 原样回显用户未清洗输入，在交给
+    jsonable_encoder/json.dumps 之前先过一遍：
+    - 若当前错误条目自己的 loc 直接指向敏感字段（如 loc=["body","password"]，
+      input 就是密码原文这个标量），input 整个替换为占位符；
+    - 否则递归用 _json_safe(..., redact_keys=True) 处理 input：不能只看当前
+      错误条目自己的 loc——实测 ModelConfigIn 缺失 provider 字段时，pydantic
+      对 "missing" 错误类型报告的 input 是整个父级 dict（{"model":...,
+      "api_key": "真实密钥原文", ...}），loc 只是 ["body","provider"]，字面
+      不含 "api_key"，但 input 里嵌套着凭据原文，同样要脱敏；同时顺带归一非
+      有限 float、截断深层结构；
+    - ctx 同样过 _json_safe（不开 redact_keys：ctx 通常是 min_length 等约束
+      数值，但深度/非有限 float 仍需兜底）。"""
+    sanitized = []
+    for err in errors:
+        item = dict(err)
+        loc = item.get("loc") or ()
+        is_sensitive_leaf = any(str(part) in _SENSITIVE_FIELD_NAMES for part in loc)
+        if "input" in item:
+            if is_sensitive_leaf:
+                item["input"] = _REDACTED_PLACEHOLDER
+            else:
+                item["input"] = _json_safe(item["input"], redact_keys=True)
+        if isinstance(item.get("ctx"), dict):
+            item["ctx"] = _json_safe(item["ctx"], redact_keys=True)
+        sanitized.append(item)
+    return sanitized
 
 
 class SafeJSONResponse(JSONResponse):
@@ -25,18 +106,42 @@ class SafeJSONResponse(JSONResponse):
     input 侧的 SafeText（schemas.py）已经把已知会流经该问题的字段提前清洗，但不能
     保证覆盖所有历史/未来路径——output 侧这道防线不依赖 input 侧是否覆盖全，
     只要求：无论 content 里混进什么问题字符，渲染阶段永不因编码问题抛异常。
-    errors="replace" 在 encode 阶段把任何无法编码的码点替换掉，而不是让整个响应
-    失败；ensure_ascii=False 保留可正常显示的中文，不强制转义。
+
+    第六轮复审 C1 追加两层：
+    - allow_nan=False 本身是上一轮引入的新触发器——合法 JSON 字面量 NaN/
+      Infinity/-Infinity，以及完全合法、无需任何非标准语法的超大数字（如
+      1e400，Python json.loads 会解析成 inf）经 exc.errors() 回显后，走到这里
+      allow_nan=False 直接抛 ValueError 变裸 500。现改为渲染前用 _json_safe
+      把非有限 float 主动归一成 None（与 pydantic 默认序列化语义一致），
+      不再需要也不再传 allow_nan=False。
+    - render() 整体加 try/except：无论 _json_safe/json.dumps 因为什么原因失败
+      （包括未预料到的类型、极端输入），都降级成一个静态安全响应而不是让异常
+      向上抛出——这是渲染阶段真正意义上"永不抛异常"的最后一道防线。
     """
 
     def render(self, content) -> bytes:
-        text = json.dumps(
-            content,
-            ensure_ascii=False,
-            allow_nan=False,
-            separators=(",", ":"),
-        )
-        return text.encode("utf-8", errors="replace")
+        try:
+            text = json.dumps(
+                _json_safe(content),
+                ensure_ascii=False,
+                separators=(",", ":"),
+            )
+            try:
+                return text.encode("utf-8")
+            except UnicodeEncodeError:
+                # _json_safe 已经过滤了非有限 float/深层结构，这里还需要
+                # errors="replace" 兜底的唯一已知场景是孤立代理码点漏过了输入侧
+                # SafeText 清洗——理论上不应发生，一旦发生说明清洗链路有缺口，
+                # 记警告留痕（第六轮复审 M4：此前 errors="replace" 静默替换为
+                # "?"，线上永远不知道哪个字段漏了清洗）。
+                logger.warning(
+                    "SafeJSONResponse 渲染时替换了无法编码为 UTF-8 的码点，"
+                    "可能是孤立代理漏过了输入侧 SafeText 清洗"
+                )
+                return text.encode("utf-8", errors="replace")
+        except Exception:
+            logger.error("SafeJSONResponse 渲染失败，降级为静态安全响应", exc_info=True)
+            return json.dumps({"detail": "请求处理失败"}, ensure_ascii=False).encode("utf-8")
 
 
 def create_app() -> FastAPI:
@@ -72,8 +177,14 @@ def create_app() -> FastAPI:
     async def _safe_validation_exception_handler(
         request: Request, exc: RequestValidationError
     ) -> Response:
+        # 先做 JSON 安全归一 + 敏感字段脱敏（把深度收敛到 _MAX_JSON_SAFE_DEPTH
+        # 以内、非有限 float 归一为 None、password/api_key 的 input 替换为占位
+        # 符），再交给 jsonable_encoder 处理 pydantic ctx 里可能出现的日期等特殊
+        # 类型——此时数据已经是有界的浅层结构，jsonable_encoder 自身的递归不会
+        # 再被攻击者构造的深层输入牵着走到 RecursionError。
+        sanitized = _sanitize_validation_errors(exc.errors())
         return SafeJSONResponse(
-            status_code=422, content={"detail": jsonable_encoder(exc.errors())}
+            status_code=422, content={"detail": jsonable_encoder(sanitized)}
         )
 
     @application.get("/api/health")

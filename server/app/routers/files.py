@@ -1,3 +1,5 @@
+import logging
+
 from fastapi import APIRouter, Depends, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
@@ -9,6 +11,8 @@ from app.models.user import User
 from app.schemas import FileOut
 from app.services import audit
 from app.services.projects_fs import MAX_UPLOAD_BYTES, project_workdir, safe_name
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["files"])
 
@@ -39,16 +43,26 @@ async def upload_file(
     dest = workdir / "uploads" / name
     size = 0
     too_large = False
-    with dest.open("wb") as out:
-        while True:
-            chunk = await file.read(_CHUNK_SIZE)
-            if not chunk:
-                break
-            size += len(chunk)
-            if size > MAX_UPLOAD_BYTES:
-                too_large = True
-                break
-            out.write(chunk)
+    try:
+        with dest.open("wb") as out:
+            while True:
+                chunk = await file.read(_CHUNK_SIZE)
+                if not chunk:
+                    break
+                size += len(chunk)
+                if size > MAX_UPLOAD_BYTES:
+                    too_large = True
+                    break
+                out.write(chunk)
+    except OSError as exc:
+        # 兜底防线：safe_name 已经拦截了已知的非法文件名类别（长度、非法字符、
+        # 保留设备名），但文件系统层面的合法文件名边界并非封闭集合（不同磁盘/
+        # 文件系统实现可能有此处未枚举到的限制），写盘阶段仍可能抛 OSError。
+        # 这里兜底转成 422 而不是让它变成裸 500（第六轮复审 C2）。
+        logger.warning("文件写入失败，文件名可能非法：project_id=%s name=%r exc=%s", project_id, name, exc)
+        dest.unlink(missing_ok=True)
+        await file.close()
+        raise HTTPException(status_code=422, detail="非法文件名")
     await file.close()
     if too_large:
         dest.unlink(missing_ok=True)

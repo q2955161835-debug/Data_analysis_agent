@@ -260,6 +260,27 @@ def test_group_test_constant_groups_different_means_effect_size_is_none():
     json.dumps(result, allow_nan=False)
 
 
+def test_group_test_group_stats_mean_with_inf_dv_returns_none_not_infinity():
+    """第六轮复审 M1：group_stats 的 'mean' 此前是 float(sample.mean())，没有像
+    同一个 dict 里的 'std' 那样走 _finite 归一。dv 含 inf 时 mean 会是
+    float('inf')，目前 API 不炸纯属隐式依赖 pydantic 的 ser_json_inf_nan=
+    'null'——stats.py 自己的归一策略应当自洽，不能只归一 std 漏了 mean。"""
+    import json
+
+    from app.engine.survey.stats import group_test
+
+    df = pd.DataFrame({
+        "score": [1.0, 2.0, 3.0, float("inf"), 5.0, 6.0],
+        "grp": ["A", "A", "A", "B", "B", "B"],
+    })
+
+    result = group_test(df, "score", "grp")
+
+    group_b = next(g for g in result["groups"] if g["name"] == "B")
+    assert group_b["mean"] is None
+    json.dumps(result, allow_nan=False)  # 不应抛异常
+
+
 def test_normality_too_few_samples_returns_none_not_nan():
     import json
 

@@ -88,7 +88,7 @@ def group_test(df: pd.DataFrame, dv: str, group: str) -> dict:
         {
             "name": str(name),
             "n": int(len(sample)),
-            "mean": float(sample.mean()),
+            "mean": _finite(sample.mean()),
             "std": _finite(sample.std(ddof=1)),
         }
         for name, sample in zip(names, samples)
