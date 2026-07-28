@@ -15,6 +15,7 @@ export function ModeDialog({
   pending = false,
   pendingLabel,
   returnFocusRef,
+  fallbackFocusRef,
   onChoose,
   onClose,
 }: {
@@ -24,6 +25,7 @@ export function ModeDialog({
   pending?: boolean;
   pendingLabel?: string;
   returnFocusRef?: RefObject<HTMLElement | null>;
+  fallbackFocusRef?: RefObject<HTMLElement | null>;
   onChoose: (mode: ConversationMode) => void;
   onClose: () => void;
 }) {
@@ -36,6 +38,7 @@ export function ModeDialog({
     dialogRef,
     initialFocusRef: firstButtonRef,
     returnFocusRef,
+    fallbackFocusRef,
     onClose,
     closeEnabled: !pending,
   });
@@ -57,6 +60,7 @@ export function ModeDialog({
         aria-modal="true"
         aria-labelledby={titleId}
         aria-busy={pending || undefined}
+        tabIndex={-1}
       >
         <header>
           <div>

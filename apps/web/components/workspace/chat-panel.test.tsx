@@ -63,6 +63,24 @@ function ChatHarness({
   );
 }
 
+function ForkSwitchHarness({ initialMessages }: { initialMessages: Message[] }) {
+  const [conversation, setConversation] = useState(CONVERSATION);
+  const [messages, setMessages] = useState(initialMessages);
+  return (
+    <ChatPanel
+      conversation={conversation}
+      messages={messages}
+      loading={false}
+      onConversationChange={setConversation}
+      onMessagesChange={setMessages}
+      onFork={(child) => {
+        setMessages([]);
+        setConversation(child);
+      }}
+    />
+  );
+}
+
 function SwitchingChatHarness({
   onMessagesChange = () => {},
   onConversationChange = () => {},
@@ -264,6 +282,42 @@ describe("ChatPanel", () => {
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
     );
     expect(secondOpener).toHaveFocus();
+  });
+
+  it("focuses the child chat context when a successful fork removes its message opener", async () => {
+    const child: Conversation = {
+      ...CONVERSATION,
+      id: 9,
+      mode: "pro",
+      title: "Branch·Discovery",
+      parent_conversation_id: 3,
+      fork_message_id: 22,
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(jsonResponse(child, 201)),
+    );
+    const user = userEvent.setup();
+    renderWithProviders(
+      <ForkSwitchHarness initialMessages={[ASSISTANT_MESSAGE]} />,
+    );
+
+    const opener = await screen.findByRole("button", {
+      name: "从这条消息创建分支",
+    });
+    await user.click(opener);
+    await user.click(
+      within(
+        screen.getByRole("dialog", { name: "创建会话分支" }),
+      ).getByRole("button", { name: /专业模式/ }),
+    );
+
+    expect(await screen.findByText("Branch·Discovery")).toBeVisible();
+    expect(opener.isConnected).toBe(false);
+    expect(
+      screen.getByRole("heading", { name: "分析对话" }),
+    ).toHaveFocus();
+    expect(document.body).not.toHaveFocus();
   });
 
   it("does not apply conversation A send success after switching to B", async () => {

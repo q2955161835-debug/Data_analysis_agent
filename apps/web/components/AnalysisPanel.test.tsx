@@ -114,6 +114,10 @@ describe("AnalysisPanel", () => {
           summary: {
             profile: null,
             alpha: null,
+            descriptives: null,
+            group_tests: null,
+            correlations: null,
+            regression: null,
           },
           warnings: [],
           deliverable: {

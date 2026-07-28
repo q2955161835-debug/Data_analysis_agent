@@ -20,6 +20,7 @@ export function useDialogFocus({
   dialogRef,
   initialFocusRef,
   returnFocusRef,
+  fallbackFocusRef,
   onClose,
   closeEnabled = true,
 }: {
@@ -27,6 +28,7 @@ export function useDialogFocus({
   dialogRef: RefObject<HTMLElement | null>;
   initialFocusRef?: RefObject<HTMLElement | null>;
   returnFocusRef?: RefObject<HTMLElement | null>;
+  fallbackFocusRef?: RefObject<HTMLElement | null>;
   onClose: () => void;
   closeEnabled?: boolean;
 }) {
@@ -46,6 +48,7 @@ export function useDialogFocus({
       (document.activeElement instanceof HTMLElement
         ? document.activeElement
         : null);
+    const fallbackTarget = fallbackFocusRef?.current ?? null;
     const focusable = () =>
       dialog
         ? Array.from(
@@ -53,7 +56,12 @@ export function useDialogFocus({
           )
         : [];
 
-    (initialFocusRef?.current ?? focusable()[0] ?? dialog)?.focus();
+    const requestedInitial = initialFocusRef?.current;
+    const initialTarget =
+      requestedInitial?.matches(FOCUSABLE_SELECTOR)
+        ? requestedInitial
+        : (focusable()[0] ?? dialog);
+    initialTarget?.focus();
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape" && closeEnabledRef.current) {
@@ -85,7 +93,18 @@ export function useDialogFocus({
     window.addEventListener("keydown", handleKeyDown);
     return () => {
       window.removeEventListener("keydown", handleKeyDown);
-      if (returnTarget?.isConnected) returnTarget.focus();
+      const focusTarget = returnTarget?.isConnected
+        ? returnTarget
+        : fallbackTarget?.isConnected
+          ? fallbackTarget
+          : null;
+      focusTarget?.focus();
     };
-  }, [dialogRef, initialFocusRef, open, returnFocusRef]);
+  }, [
+    dialogRef,
+    fallbackFocusRef,
+    initialFocusRef,
+    open,
+    returnFocusRef,
+  ]);
 }

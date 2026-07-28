@@ -38,6 +38,7 @@ export function ChatPanel({
     onFork,
   });
   const forkOpenerRef = useRef<HTMLButtonElement>(null);
+  const chatTitleRef = useRef<HTMLHeadingElement>(null);
 
   function submit(event: FormEvent) {
     event.preventDefault();
@@ -59,7 +60,9 @@ export function ChatPanel({
     <section className="chat-panel" aria-labelledby="chat-title">
       <header className="chat-panel__heading">
         <div>
-          <h2 id="chat-title">{t("chat.title")}</h2>
+          <h2 ref={chatTitleRef} id="chat-title" tabIndex={-1}>
+            {t("chat.title")}
+          </h2>
           <p>{conversation.title}</p>
         </div>
         <ModeBadge mode={conversation.mode} />
@@ -137,6 +140,7 @@ export function ChatPanel({
         pending={session.forkPending}
         pendingLabel={t("fork.pending")}
         returnFocusRef={forkOpenerRef}
+        fallbackFocusRef={chatTitleRef}
         onChoose={(mode) => void session.createFork(mode)}
         onClose={() => session.setForkMessage(null)}
       />
