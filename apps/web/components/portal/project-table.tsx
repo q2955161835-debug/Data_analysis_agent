@@ -16,7 +16,7 @@ export function ProjectTable({
   onCreate,
 }: {
   projects: Project[];
-  onCreate: () => void;
+  onCreate: (opener: HTMLButtonElement) => void;
 }) {
   const { t } = useI18n();
   if (!projects.length) {
@@ -25,7 +25,11 @@ export function ProjectTable({
         title={t("portal.empty.title")}
         description={t("portal.empty.description")}
         action={
-          <button className="project-empty-action" type="button" onClick={onCreate}>
+          <button
+            className="project-empty-action"
+            type="button"
+            onClick={(event) => onCreate(event.currentTarget)}
+          >
             {t("portal.newProject")}
           </button>
         }

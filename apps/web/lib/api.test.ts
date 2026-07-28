@@ -8,6 +8,7 @@ import {
   normalizeApiError,
   setToken,
 } from "./api";
+import { en, zhCN } from "./i18n/dictionaries";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -50,6 +51,12 @@ describe("normalizeApiError", () => {
       email: "errors.validation.email",
       password: "errors.validation.required",
     });
+    expect(zhCN[error.messageKey as keyof typeof zhCN]).toBe(
+      "请检查输入内容。",
+    );
+    expect(en[error.messageKey as keyof typeof en]).toBe(
+      "Check the information you entered.",
+    );
     expect(error.message).not.toContain("value is not");
   });
 
@@ -60,6 +67,12 @@ describe("normalizeApiError", () => {
     const error = normalizeApiError(raw, 500);
 
     expect(error.messageKey).toBe("errors.generic.server");
+    expect(zhCN[error.messageKey as keyof typeof zhCN]).toBe(
+      "服务器暂时无法完成请求，请稍后重试。",
+    );
+    expect(en[error.messageKey as keyof typeof en]).toBe(
+      "The server could not complete the request. Try again.",
+    );
     expect(error.message).not.toContain("private");
     expect(consoleError).toHaveBeenCalledWith(
       "Unrecognized API error response",
@@ -92,6 +105,67 @@ describe("normalizeApiError", () => {
     });
     expect(consoleError).not.toHaveBeenCalled();
   });
+
+  it.each([
+    {
+      status: 401,
+      detail: "令牌无效或已过期",
+      key: "errors.auth.sessionExpired",
+      zh: "登录已过期，请重新登录。",
+      en: "Your session expired. Sign in again.",
+    },
+    {
+      status: 402,
+      detail: "本月配额不足",
+      key: "errors.quota.monthlyExceeded",
+      zh: "本月配额不足。",
+      en: "Monthly quota exceeded.",
+    },
+    {
+      status: 403,
+      detail: "需要管理员权限",
+      key: "errors.auth.adminRequired",
+      zh: "需要管理员权限。",
+      en: "Administrator access required.",
+    },
+    {
+      status: 409,
+      detail: "邮箱已注册",
+      key: "errors.auth.emailExists",
+      zh: "该邮箱已注册。",
+      en: "This email is already registered.",
+    },
+    {
+      status: 413,
+      detail: "文件超过 50MB 限制",
+      key: "errors.files.tooLarge",
+      zh: "文件超过 50MB 限制。",
+      en: "The file exceeds the 50 MB limit.",
+    },
+    {
+      status: 500,
+      detail: "服务器内部错误，请稍后重试",
+      key: "errors.generic.server",
+      zh: "服务器暂时无法完成请求，请稍后重试。",
+      en: "The server could not complete the request. Try again.",
+    },
+    {
+      status: 503,
+      detail: "服务暂时不可用，请稍后重试",
+      key: "errors.generic.unavailable",
+      zh: "服务暂时不可用，请稍后重试。",
+      en: "The service is temporarily unavailable. Try again.",
+    },
+  ])(
+    "normalizes status $status to a safe key with both translations",
+    ({ status, detail, key, zh, en: english }) => {
+      const error = normalizeApiError({ detail }, status);
+
+      expect(error).toMatchObject({ status, messageKey: key });
+      expect(zhCN[key as keyof typeof zhCN]).toBe(zh);
+      expect(en[key as keyof typeof en]).toBe(english);
+    },
+  );
 });
 
 describe("api", () => {
@@ -158,6 +232,33 @@ describe("apiBlob", () => {
     const result = await apiBlob("/deliverables/4/download");
 
     expect(await result.text()).toBe("report");
+  });
+
+  it("uses bearer auth and applies the shared 401 redirect contract", async () => {
+    const storage = window.localStorage;
+    setToken("expired-blob-token");
+    vi.stubGlobal("window", {
+      localStorage: storage,
+      location: { href: "/portal" },
+    });
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ detail: "令牌无效或已过期" }), {
+        status: 401,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(apiBlob("/deliverables/4/download")).rejects.toMatchObject({
+      status: 401,
+      messageKey: "errors.auth.sessionExpired",
+    });
+    const headers = new Headers(
+      (fetchMock.mock.calls[0][1] as RequestInit).headers,
+    );
+    expect(headers.get("Authorization")).toBe("Bearer expired-blob-token");
+    expect(storage.getItem("token")).toBeNull();
+    expect(window.location.href).toBe("/login");
   });
 
   it("falls back safely for a non-JSON error response", async () => {

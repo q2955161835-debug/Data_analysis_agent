@@ -57,10 +57,14 @@ describe("FilesPanel", () => {
     const file = new File(["data"], "responses.xlsx", {
       type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     });
-    await user.upload(screen.getByLabelText("Choose file"), file);
+    const input = screen.getByLabelText("Choose file") as HTMLInputElement;
+    await user.upload(input, file);
+    expect(input.files).toHaveLength(1);
     await user.click(screen.getByRole("button", { name: "Upload file" }));
 
     expect(await screen.findByText("responses.xlsx")).toBeVisible();
+    expect(input).toHaveValue("");
+    expect(input.files).toHaveLength(0);
     const post = fetchMock.mock.calls.find(
       ([input, init]) =>
         String(input).endsWith("/api/projects/7/files") &&

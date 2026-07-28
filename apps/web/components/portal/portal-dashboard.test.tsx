@@ -143,4 +143,36 @@ describe("PortalDashboard", () => {
       expect(document.documentElement).toHaveAttribute("data-theme", "light"),
     );
   });
+
+  it("restores focus to the empty-state opener that opened the drawer", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation((input: string | URL | Request) => {
+        const url = String(input);
+        if (url.endsWith("/api/me/usage")) return jsonResponse(USAGE);
+        if (url.endsWith("/api/me")) return jsonResponse(USER);
+        if (url.endsWith("/api/projects")) return jsonResponse([]);
+        throw new Error(`Unexpected URL: ${url}`);
+      }),
+    );
+    const user = userEvent.setup();
+
+    renderWithProviders(<PortalDashboard />);
+    const openers = await screen.findAllByRole("button", {
+      name: "新建项目",
+    });
+    expect(openers).toHaveLength(2);
+
+    const emptyStateOpener = openers[1];
+    await user.click(emptyStateOpener);
+    await user.click(
+      within(screen.getByRole("dialog", { name: "新建项目" })).getByRole(
+        "button",
+        { name: "取消" },
+      ),
+    );
+
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(emptyStateOpener).toHaveFocus();
+  });
 });

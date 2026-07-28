@@ -80,6 +80,7 @@ export function WorkspaceLayout({
   onCreate,
 }: WorkspaceLayoutProps) {
   const { t } = useI18n();
+  const newConversationRef = useRef<HTMLButtonElement>(null);
   const [activeTab, setActiveTab] = useState<WorkspaceTab>("conversation");
   const [loadedEvents, setLoadedEvents] = useState<LoadedDataEvents>(() => ({
     projectId: data.project.id,
@@ -147,6 +148,7 @@ export function WorkspaceLayout({
       <main className="workspace-grid">
         <aside className="workspace-left">
           <Button
+            ref={newConversationRef}
             type="button"
             className="new-conversation"
             icon={<Plus size={16} aria-hidden />}
@@ -217,6 +219,7 @@ export function WorkspaceLayout({
         description={t("conversation.selectModeDescription")}
         pending={createPending}
         pendingLabel={t("conversation.newPending")}
+        returnFocusRef={newConversationRef}
         onChoose={onCreate}
         onClose={onCloseMode}
       />

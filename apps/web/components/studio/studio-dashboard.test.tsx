@@ -1,4 +1,4 @@
-import { screen, within } from "@testing-library/react";
+import { act, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { renderWithProviders } from "@/tests/render-with-providers";
@@ -155,5 +155,48 @@ describe("StudioDashboard", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "The server could not complete the request",
     );
+  });
+
+  it("prioritizes a later admin 403 over an earlier ordinary request failure", async () => {
+    let resolveUsers!: (response: Response) => void;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation((input: string | URL | Request) => {
+        const url = String(input);
+        if (url.endsWith("/api/me/usage")) {
+          return Promise.resolve(jsonResponse(usage));
+        }
+        if (url.endsWith("/api/me")) return Promise.resolve(jsonResponse(user));
+        if (url.endsWith("/api/admin/escalations")) {
+          return Promise.resolve(jsonResponse([]));
+        }
+        if (url.endsWith("/api/admin/audit?limit=100")) {
+          return Promise.resolve(
+            jsonResponse({ detail: "服务器内部错误，请稍后重试" }, 500),
+          );
+        }
+        if (url.endsWith("/api/admin/users")) {
+          return new Promise<Response>((resolve) => {
+            resolveUsers = resolve;
+          });
+        }
+        throw new Error(`Unexpected URL: ${url}`);
+      }),
+    );
+    renderWithProviders(<StudioDashboard />);
+
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "Loading the operations studio",
+    );
+    await act(async () => {
+      resolveUsers(jsonResponse({ detail: "需要管理员权限" }, 403));
+    });
+
+    expect(
+      await screen.findByRole("heading", {
+        name: "Administrator access required",
+      }),
+    ).toBeVisible();
+    expect(screen.queryByText(/server could not complete/i)).toBeNull();
   });
 });

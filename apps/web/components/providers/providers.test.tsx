@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { act, useState } from "react";
 import { hydrateRoot } from "react-dom/client";
 import { renderToString } from "react-dom/server";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   ThemeProvider,
@@ -13,6 +13,10 @@ import {
   I18nProvider,
   useI18n,
 } from "./i18n-provider";
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 function ThemeHarness() {
   const { theme, setTheme } = useTheme();
@@ -54,6 +58,15 @@ function LanguageHarness() {
 
 describe("ThemeProvider", () => {
   it("uses dark on first visit and persists an explicit switch", async () => {
+    vi.stubGlobal(
+      "matchMedia",
+      vi.fn().mockReturnValue({
+        matches: true,
+        media: "(prefers-color-scheme: light)",
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      }),
+    );
     render(
       <ThemeProvider>
         <ThemeHarness />

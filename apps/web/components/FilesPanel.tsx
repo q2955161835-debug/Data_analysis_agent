@@ -24,6 +24,7 @@ export function FilesPanel({ projectId }: { projectId: number }) {
   const [error, setError] = useState<string | null>(null);
   const activeProjectId = useRef(projectId);
   const mutationVersion = useRef(0);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   if (activeProjectId.current !== projectId) {
     activeProjectId.current = projectId;
@@ -35,6 +36,7 @@ export function FilesPanel({ projectId }: { projectId: number }) {
     setSelected(null);
     setPending(false);
     setError(null);
+    if (fileInputRef.current) fileInputRef.current.value = "";
   }, [projectId]);
 
   useEffect(() => {
@@ -75,6 +77,7 @@ export function FilesPanel({ projectId }: { projectId: number }) {
         created,
       ]);
       setSelected(null);
+      if (fileInputRef.current) fileInputRef.current.value = "";
     } catch (reason) {
       if (!isCurrent()) return;
       setError(errorKey(reason));
@@ -95,6 +98,7 @@ export function FilesPanel({ projectId }: { projectId: number }) {
         <label>
           <span>{t("files.choose")}</span>
           <input
+            ref={fileInputRef}
             type="file"
             onChange={(event) => setSelected(event.target.files?.[0] ?? null)}
           />

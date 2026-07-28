@@ -1,7 +1,7 @@
 "use client";
 
 import { AlertTriangle, Send } from "lucide-react";
-import type { FormEvent, KeyboardEvent } from "react";
+import { useRef, type FormEvent, type KeyboardEvent } from "react";
 
 import { useI18n } from "@/components/providers/i18n-provider";
 import { Button, EmptyState } from "@/components/ui";
@@ -37,6 +37,7 @@ export function ChatPanel({
     onMessagesChange,
     onFork,
   });
+  const forkOpenerRef = useRef<HTMLButtonElement>(null);
 
   function submit(event: FormEvent) {
     event.preventDefault();
@@ -94,7 +95,10 @@ export function ChatPanel({
             <MessageDocument
               key={message.id}
               message={message}
-              onFork={session.setForkMessage}
+              onFork={(message, opener) => {
+                forkOpenerRef.current = opener;
+                session.setForkMessage(message);
+              }}
             />
           ))
         ) : (
@@ -132,6 +136,7 @@ export function ChatPanel({
         description={t("fork.description")}
         pending={session.forkPending}
         pendingLabel={t("fork.pending")}
+        returnFocusRef={forkOpenerRef}
         onChoose={(mode) => void session.createFork(mode)}
         onClose={() => session.setForkMessage(null)}
       />

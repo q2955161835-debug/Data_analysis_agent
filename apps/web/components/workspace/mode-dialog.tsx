@@ -1,10 +1,11 @@
 "use client";
 
 import { Compass, Wrench, X } from "lucide-react";
-import { useEffect, useId, useRef } from "react";
+import { useId, useRef, type RefObject } from "react";
 
 import { useI18n } from "@/components/providers/i18n-provider";
 import { IconButton } from "@/components/ui";
+import { useDialogFocus } from "@/components/ui/use-dialog-focus";
 import type { ConversationMode } from "@/lib/contracts";
 
 export function ModeDialog({
@@ -13,6 +14,7 @@ export function ModeDialog({
   description,
   pending = false,
   pendingLabel,
+  returnFocusRef,
   onChoose,
   onClose,
 }: {
@@ -21,22 +23,22 @@ export function ModeDialog({
   description: string;
   pending?: boolean;
   pendingLabel?: string;
+  returnFocusRef?: RefObject<HTMLElement | null>;
   onChoose: (mode: ConversationMode) => void;
   onClose: () => void;
 }) {
   const { t } = useI18n();
   const titleId = useId();
   const firstButtonRef = useRef<HTMLButtonElement>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    firstButtonRef.current?.focus();
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !pending) onClose();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [onClose, open, pending]);
+  const dialogRef = useRef<HTMLElement>(null);
+  useDialogFocus({
+    open,
+    dialogRef,
+    initialFocusRef: firstButtonRef,
+    returnFocusRef,
+    onClose,
+    closeEnabled: !pending,
+  });
 
   if (!open) return null;
   return (
@@ -49,6 +51,7 @@ export function ModeDialog({
         onClick={onClose}
       />
       <section
+        ref={dialogRef}
         className="mode-dialog"
         role="dialog"
         aria-modal="true"

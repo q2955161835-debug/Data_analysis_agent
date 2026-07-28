@@ -95,4 +95,35 @@ describe("theme prepaint", () => {
       style.remove();
     }
   });
+
+  it("keeps a visible keyboard focus ring and disables nonessential motion when requested", () => {
+    const style = installThemeStyles();
+    try {
+      const rules = Array.from(style.sheet?.cssRules ?? []);
+      const focusRule = rules.find(
+        (rule) =>
+          "selectorText" in rule &&
+          (rule as CSSStyleRule).selectorText === ":focus-visible",
+      ) as CSSStyleRule | undefined;
+      expect(focusRule?.style.outline).toContain("2px solid");
+      expect(focusRule?.style.boxShadow).toContain("var(--shadow-focus)");
+
+      const reducedMotion = rules.find(
+        (rule) =>
+          "conditionText" in rule &&
+          String((rule as CSSMediaRule).conditionText).includes(
+            "prefers-reduced-motion",
+          ),
+      ) as CSSMediaRule | undefined;
+      const reducedRule = Array.from(reducedMotion?.cssRules ?? []).find(
+        (rule) =>
+          "style" in rule &&
+          (rule as CSSStyleRule).style.transitionDuration === "0.01ms",
+      ) as CSSStyleRule | undefined;
+      expect(reducedRule?.style.animationDuration).toBe("0.01ms");
+      expect(reducedRule?.style.animationIterationCount).toBe("1");
+    } finally {
+      style.remove();
+    }
+  });
 });

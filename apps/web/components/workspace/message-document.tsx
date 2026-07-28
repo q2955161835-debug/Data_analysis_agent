@@ -13,9 +13,9 @@ const ROLE_KEYS: Record<string, string> = {
 export function MessageDocument({
   message,
   onFork,
-}: {
+  }: {
   message: Message;
-  onFork: (message: Message) => void;
+  onFork: (message: Message, opener: HTMLButtonElement) => void;
 }) {
   const { formatDate, t } = useI18n();
   return (
@@ -33,7 +33,7 @@ export function MessageDocument({
           variant="ghost"
           className="message-document__fork"
           icon={<GitFork size={15} aria-hidden />}
-          onClick={() => onFork(message)}
+          onClick={(event) => onFork(message, event.currentTarget)}
         >
           {t("fork.action")}
         </Button>

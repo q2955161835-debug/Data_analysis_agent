@@ -205,6 +205,67 @@ describe("ChatPanel", () => {
     });
   });
 
+  it("traps fork-dialog focus and restores the exact message opener on close and success", async () => {
+    const secondMessage: Message = {
+      ...ASSISTANT_MESSAGE,
+      id: 23,
+      content: "Use the second result.",
+      created_at: "2026-07-28T10:01:00Z",
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        jsonResponse(
+          {
+            ...CONVERSATION,
+            id: 9,
+            mode: "pro",
+            parent_conversation_id: 3,
+            fork_message_id: 23,
+          },
+          201,
+        ),
+      ),
+    );
+    const user = userEvent.setup();
+    renderWithProviders(
+      <ChatHarness initialMessages={[ASSISTANT_MESSAGE, secondMessage]} />,
+    );
+
+    const openers = await screen.findAllByRole("button", {
+      name: "从这条消息创建分支",
+    });
+    const secondOpener = openers[1];
+    await user.click(secondOpener);
+
+    let dialog = screen.getByRole("dialog", { name: "创建会话分支" });
+    const firstChoice = within(dialog).getByRole("button", {
+      name: /客服模式/,
+    });
+    const lastChoice = within(dialog).getByRole("button", {
+      name: /专业模式/,
+    });
+    expect(firstChoice).toHaveFocus();
+    lastChoice.focus();
+    await user.tab();
+    expect(within(dialog).getByRole("button", { name: "关闭" })).toHaveFocus();
+    await user.tab();
+    expect(firstChoice).toHaveFocus();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(secondOpener).toHaveFocus();
+
+    await user.click(secondOpener);
+    dialog = screen.getByRole("dialog", { name: "创建会话分支" });
+    await user.click(
+      within(dialog).getByRole("button", { name: /专业模式/ }),
+    );
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+    );
+    expect(secondOpener).toHaveFocus();
+  });
+
   it("does not apply conversation A send success after switching to B", async () => {
     let resolveFetch!: (response: Response) => void;
     const fetchMock = vi.fn().mockReturnValue(

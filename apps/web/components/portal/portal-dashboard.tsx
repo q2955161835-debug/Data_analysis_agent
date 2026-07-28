@@ -24,7 +24,7 @@ export function PortalDashboard() {
   const [errorKey, setErrorKey] = useState<string | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [reload, setReload] = useState(0);
-  const triggerRef = useRef<HTMLButtonElement>(null);
+  const drawerOpenerRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     let current = true;
@@ -86,23 +86,28 @@ export function PortalDashboard() {
             <p>{t("portal.description")}</p>
           </div>
           <Button
-            ref={triggerRef}
             type="button"
             icon={<Plus size={17} aria-hidden />}
-            onClick={() => setDrawerOpen(true)}
+            onClick={(event) => {
+              drawerOpenerRef.current = event.currentTarget;
+              setDrawerOpen(true);
+            }}
           >
             {t("portal.newProject")}
           </Button>
         </div>
         <ProjectTable
           projects={data.projects}
-          onCreate={() => setDrawerOpen(true)}
+          onCreate={(opener) => {
+            drawerOpenerRef.current = opener;
+            setDrawerOpen(true);
+          }}
         />
       </main>
       <ProjectDrawer
         open={drawerOpen}
         onClose={() => setDrawerOpen(false)}
-        triggerRef={triggerRef}
+        triggerRef={drawerOpenerRef}
         onCreated={(project) =>
           setData((current) =>
             current
