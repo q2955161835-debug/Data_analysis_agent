@@ -1,7 +1,16 @@
 from datetime import datetime
 from typing import Annotated
 
-from pydantic import BaseModel, BeforeValidator, EmailStr, Field
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    BeforeValidator,
+    EmailStr,
+    Field,
+    field_validator,
+    model_validator,
+)
+from pydantic_core import PydanticCustomError
 
 from app.core.text import xml_safe
 
@@ -14,6 +23,25 @@ from app.core.text import xml_safe
 # ValueError/UnicodeEncodeError，input 侧提前清洗能让绝大多数脏字符请求走完整链路
 # 就得到正常响应，而不必仅靠 main.py 的输出侧兜底才不至于 500。
 SafeText = Annotated[str, BeforeValidator(lambda v: xml_safe(v) if isinstance(v, str) else v)]
+
+_SURVEY_TEXT_MAX_LENGTH = 200
+_SURVEY_LIST_MAX_ITEMS = 100
+
+
+def _validate_survey_text(value: str) -> str:
+    if not 1 <= len(value) <= _SURVEY_TEXT_MAX_LENGTH:
+        raise PydanticCustomError(
+            "survey_text_length",
+            "文本长度必须为 1 到 200 个字符",
+        )
+    return value
+
+
+SurveyText = Annotated[
+    str,
+    BeforeValidator(lambda v: xml_safe(v) if isinstance(v, str) else v),
+    AfterValidator(_validate_survey_text),
+]
 
 # 数据库自增主键/外键统一走这个受约束整数类型：SQLite 的 INTEGER 列底层是有符号
 # 64 位（对应 sqlite3 C API 的 sqlite3_int64），Python int 本身无界，超出 int64
@@ -174,9 +202,39 @@ class SurveyAnalysisIn(BaseModel):
     # 输出侧兜底，两道防线缺一不可（历史教训：仅在 report.py 内部打补丁，四轮
     # 都被复审找到新的逃逸路径——本轮的出口正是 chain.py:122 缺失列错误消息未清洗
     # 直接进入 HTTPException detail，在响应渲染阶段抛 UnicodeEncodeError 变成 500）。
-    filename: SafeText
-    title: SafeText = "问卷数据分析报告"
-    likert_items: list[SafeText] = []
-    dv: SafeText | None = None
-    ivs: list[SafeText] = []
-    group_cols: list[SafeText] = []
+    filename: SurveyText
+    title: SurveyText = "问卷数据分析报告"
+    likert_items: list[SurveyText] = Field(default_factory=list)
+    dv: SurveyText | None = None
+    ivs: list[SurveyText] = Field(default_factory=list)
+    group_cols: list[SurveyText] = Field(default_factory=list)
+
+    @field_validator("likert_items", "ivs", "group_cols")
+    @classmethod
+    def _validate_survey_lists(cls, value: list[str], info):
+        labels = {
+            "likert_items": "量表题项",
+            "ivs": "自变量",
+            "group_cols": "分组变量",
+        }
+        label = labels[info.field_name]
+        if len(value) > _SURVEY_LIST_MAX_ITEMS:
+            raise PydanticCustomError(
+                "survey_list_too_long",
+                f"{label}最多包含 {_SURVEY_LIST_MAX_ITEMS} 项",
+            )
+        if len(set(value)) != len(value):
+            raise PydanticCustomError(
+                "survey_list_duplicate",
+                f"{label}不能重复",
+            )
+        return value
+
+    @model_validator(mode="after")
+    def _validate_variable_roles(self):
+        if self.dv is not None and self.dv in self.ivs:
+            raise PydanticCustomError(
+                "survey_variable_role",
+                "因变量不能同时作为自变量",
+            )
+        return self

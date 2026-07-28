@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, Integer, String
+from sqlalchemy import DateTime, ForeignKey, Integer, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base
@@ -9,6 +9,14 @@ from app.models.user import utcnow
 
 class DeliverableVersion(Base):
     __tablename__ = "deliverable_versions"
+    __table_args__ = (
+        UniqueConstraint(
+            "project_id",
+            "kind",
+            "version",
+            name="uq_deliverable_project_kind_version",
+        ),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     project_id: Mapped[int] = mapped_column(ForeignKey("projects.id"), index=True)

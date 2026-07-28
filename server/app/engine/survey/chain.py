@@ -6,9 +6,19 @@
 
 import logging
 import math
+import os
+import re
+from io import BytesIO
 from pathlib import Path
+from threading import Lock
+from uuid import uuid4
+from xml.etree.ElementTree import iterparse
+from zipfile import ZipFile
 
 import pandas as pd
+from openpyxl.utils.cell import coordinate_to_tuple, range_boundaries
+from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.engine.survey import stats
@@ -24,44 +34,202 @@ logger = logging.getLogger(__name__)
 
 
 _SUPPORTED_SUFFIXES = {".xlsx", ".csv"}
+_DELIVERABLE_KIND = "report_docx"
+_MAX_VERSION_RESERVATION_ATTEMPTS = 8
+_GENERIC_INTERNAL_ERROR = "服务器内部错误，请稍后重试"
+_GENERIC_UNAVAILABLE_ERROR = "服务暂时不可用，请稍后重试"
+
+# XLSX 是 ZIP 容器；这些限制在 openpyxl/pandas 物化工作簿前执行，防止压缩炸弹、
+# 极端工作表维度或超大稀疏表消耗不受控的内存/CPU。
+_MAX_XLSX_ZIP_ENTRIES = 10_000
+_MAX_XLSX_EXPANDED_BYTES = 100 * 1024 * 1024
+_MAX_XLSX_COMPRESSION_RATIO = 200.0
+_MAX_XLSX_WORKSHEETS = 100
+_MAX_XLSX_ROWS = 100_000
+_MAX_XLSX_COLUMNS = 1_000
+_MAX_XLSX_DIMENSION_CELLS = 2_000_000
+_MAX_XLSX_CELLS = 2_000_000
+_XLSX_LIMIT_MESSAGE = "Excel 文件过大或结构过于复杂"
+_XLSX_WORKSHEET_PATH = re.compile(r"xl/worksheets/sheet\d+\.xml")
+
+_allocation_locks_guard = Lock()
+_allocation_locks: dict[tuple[int, str], Lock] = {}
+
+
+class SurveyInputError(ValueError):
+    """用户输入、文件格式或数据解析错误，稳定映射为中文 422。"""
+
+
+class SurveyInternalError(RuntimeError):
+    """问卷链路内部故障；底层异常只允许进入服务端日志。"""
+
+
+class SurveyUnavailableError(SurveyInternalError):
+    """资源竞争等可重试故障。"""
+
+
+def _allocation_lock(project_id: int, kind: str) -> Lock:
+    key = (project_id, kind)
+    with _allocation_locks_guard:
+        return _allocation_locks.setdefault(key, Lock())
+
+
+def _reserve_deliverable(db: Session, project_id: int) -> DeliverableVersion:
+    """先提交唯一版本行作为跨进程预约；唯一冲突时回滚并重新取最大版本。"""
+    with _allocation_lock(project_id, _DELIVERABLE_KIND):
+        for _attempt in range(_MAX_VERSION_RESERVATION_ATTEMPTS):
+            try:
+                current = (
+                    db.query(func.max(DeliverableVersion.version))
+                    .filter_by(project_id=project_id, kind=_DELIVERABLE_KIND)
+                    .scalar()
+                    or 0
+                )
+                version = current + 1
+                row = DeliverableVersion(
+                    project_id=project_id,
+                    kind=_DELIVERABLE_KIND,
+                    filename=f"问卷分析报告_v{version}.docx",
+                    version=version,
+                )
+                db.add(row)
+                db.commit()
+                return row
+            except IntegrityError:
+                db.rollback()
+                continue
+            except Exception as exc:  # noqa: BLE001
+                db.rollback()
+                logger.exception("预约问卷报告版本失败")
+                raise SurveyInternalError(_GENERIC_INTERNAL_ERROR) from exc
+    logger.error(
+        "预约问卷报告版本连续发生唯一冲突: project_id=%s, attempts=%s",
+        project_id,
+        _MAX_VERSION_RESERVATION_ATTEMPTS,
+    )
+    raise SurveyUnavailableError(_GENERIC_UNAVAILABLE_ERROR)
+
+
+def _cleanup_failed_delivery(
+    db: Session,
+    row: DeliverableVersion,
+    temp_path: Path,
+    final_path: Path,
+) -> None:
+    db.rollback()
+    try:
+        db.query(DeliverableVersion).filter_by(id=row.id).delete(synchronize_session=False)
+        db.commit()
+    except Exception:  # noqa: BLE001 - 清理失败也只能留在日志
+        db.rollback()
+        logger.exception("清理失败的问卷报告预约行失败: deliverable_id=%s", row.id)
+
+    for path in (temp_path, final_path):
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            logger.exception("清理失败的问卷报告文件失败: %s", path)
+
+
+def _check_xlsx_dimension(reference: str) -> None:
+    min_col, min_row, max_col, max_row = range_boundaries(reference)
+    if (
+        max_row > _MAX_XLSX_ROWS
+        or max_col > _MAX_XLSX_COLUMNS
+        or (max_row - min_row + 1) * (max_col - min_col + 1)
+        > _MAX_XLSX_DIMENSION_CELLS
+    ):
+        raise SurveyInputError(_XLSX_LIMIT_MESSAGE)
+
+
+def _preflight_xlsx(source: bytes) -> None:
+    """流式检查 XLSX ZIP/XML 预算，不创建 openpyxl 工作簿对象。"""
+    try:
+        with ZipFile(BytesIO(source)) as archive:
+            entries = archive.infolist()
+            if len(entries) > _MAX_XLSX_ZIP_ENTRIES:
+                raise SurveyInputError(_XLSX_LIMIT_MESSAGE)
+
+            expanded_size = sum(item.file_size for item in entries)
+            compressed_size = sum(item.compress_size for item in entries)
+            if expanded_size > _MAX_XLSX_EXPANDED_BYTES:
+                raise SurveyInputError(_XLSX_LIMIT_MESSAGE)
+            if (
+                expanded_size / max(compressed_size, 1) > _MAX_XLSX_COMPRESSION_RATIO
+                or any(
+                    item.file_size / max(item.compress_size, 1)
+                    > _MAX_XLSX_COMPRESSION_RATIO
+                    for item in entries
+                )
+            ):
+                raise SurveyInputError(_XLSX_LIMIT_MESSAGE)
+
+            worksheets = [
+                item for item in entries if _XLSX_WORKSHEET_PATH.fullmatch(item.filename)
+            ]
+            if len(worksheets) > _MAX_XLSX_WORKSHEETS:
+                raise SurveyInputError(_XLSX_LIMIT_MESSAGE)
+
+            materialized_cells = 0
+            for worksheet in worksheets:
+                with archive.open(worksheet) as stream:
+                    for _event, element in iterparse(stream, events=("start",)):
+                        local_name = element.tag.rsplit("}", 1)[-1]
+                        if local_name == "dimension" and element.get("ref"):
+                            _check_xlsx_dimension(element.get("ref"))
+                        elif local_name == "c":
+                            materialized_cells += 1
+                            if materialized_cells > _MAX_XLSX_CELLS:
+                                raise SurveyInputError(_XLSX_LIMIT_MESSAGE)
+                            coordinate = element.get("r")
+                            if coordinate:
+                                row, column = coordinate_to_tuple(coordinate)
+                                if row > _MAX_XLSX_ROWS or column > _MAX_XLSX_COLUMNS:
+                                    raise SurveyInputError(_XLSX_LIMIT_MESSAGE)
+                        element.clear()
+    except SurveyInputError:
+        raise
+    except (MemoryError, OSError):
+        raise
+    except Exception as exc:  # noqa: BLE001 - 非法 ZIP/XML 是稳定的用户格式错误
+        logger.warning("XLSX 预检解析失败: %s: %s", type(exc).__name__, exc)
+        raise SurveyInputError("无法解析数据文件") from exc
 
 
 def _load_dataframe(path: Path) -> pd.DataFrame:
-    # 仅支持计划声明的 .xlsx（openpyxl）与 .csv；显式后缀白名单拒绝其余一切后缀
-    # （包括 .xls —— 该格式需要 xlrd，项目依赖（pyproject Tech Stack）未声明也未
-    # 安装该包），确定性地落中文 ValueError（422），不依赖“大概率解析失败”这种
-    # 押注在 pd.read_csv 对任意二进制内容行为上的不确定路径。
+    """先独立完成磁盘读取，再从内存解析，避免把 I/O/资源故障误判成 422。"""
     suffix = path.suffix.lower()
     if suffix not in _SUPPORTED_SUFFIXES:
-        raise ValueError("仅支持 .xlsx 与 .csv 文件")
+        raise SurveyInputError("仅支持 .xlsx 与 .csv 文件")
+
+    try:
+        source = path.read_bytes()
+    except MemoryError as exc:
+        logger.exception("读取问卷数据文件时资源不足")
+        raise SurveyUnavailableError(_GENERIC_UNAVAILABLE_ERROR) from exc
+    except OSError as exc:
+        logger.exception("读取问卷数据文件失败")
+        raise SurveyInternalError(_GENERIC_INTERNAL_ERROR) from exc
+
     try:
         if suffix == ".xlsx":
-            return pd.read_excel(path)
+            _preflight_xlsx(source)
+            return pd.read_excel(BytesIO(source), engine="openpyxl")
         try:
-            return pd.read_csv(path, encoding="utf-8-sig")
+            return pd.read_csv(BytesIO(source), encoding="utf-8-sig")
         except UnicodeDecodeError:
-            return pd.read_csv(path, encoding="gbk")
-    except Exception as exc:  # noqa: BLE001 - 故意收口为 except Exception，不再
-        # 枚举 pandas/openpyxl 内部异常子类：真正读取阶段可能抛出的异常类型面
-        # 很宽，既有 ValueError 子类（UnicodeDecodeError/ParserError/
-        # EmptyDataError），也有裸 ValueError（例如 pd.read_excel 对空字节流或
-        # 非 Excel 内容抛出的 "Excel file format cannot be determined, you must
-        # specify an engine manually."），还有非 ValueError（如损坏 xlsx 触发的
-        # zipfile.BadZipFile）。枚举子类的白名单式过滤天然会漏未列举到的类型，
-        # 一旦漏网就会绕过这里的中文翻译，直接经 routers/analyses.py 的
-        # detail=str(exc) 把英文库内部消息暴露给前端（历史教训：上一轮就只枚举
-        # 了三个子类，漏掉了 pd.read_excel 对空/非法内容抛出的裸 ValueError）。
-        # 收口为 except Exception 后，本函数对外只可能抛出自己策划的三句中文
-        # （"文件不存在"、"仅支持 .xlsx 与 .csv 文件"、"无法解析数据文件"），与
-        # 触发的具体底层异常类型无关，调用方无需再做任何异常类型判断。
-        # utf-8-sig 解码失败回退 gbk 后若仍解码失败，同样落在这个 try 内，一并
-        # 覆盖。
-        # 收口翻译成中文 ValueError 后线上无法区分具体是 BadZipFile /
-        # EmptyDataError / UnicodeDecodeError 等哪一种底层故障；__cause__ 虽然
-        # 保留，但 routers/analyses.py 转 HTTPException 时链路断开，故此处记一条
-        # 日志留痕，仅此一处，不做全项目日志改造。
+            return pd.read_csv(BytesIO(source), encoding="gbk")
+    except SurveyInputError:
+        raise
+    except MemoryError as exc:
+        logger.exception("解析问卷数据文件时资源不足")
+        raise SurveyUnavailableError(_GENERIC_UNAVAILABLE_ERROR) from exc
+    except OSError as exc:
+        logger.exception("内存解析问卷数据文件时发生内部故障")
+        raise SurveyInternalError(_GENERIC_INTERNAL_ERROR) from exc
+    except Exception as exc:  # noqa: BLE001 - 纯内存解析阶段统一视为格式/解析失败
         logger.warning("解析数据文件失败: %s: %s", type(exc).__name__, exc)
-        raise ValueError("无法解析数据文件") from exc
+        raise SurveyInputError("无法解析数据文件") from exc
 
 
 def _referenced_columns(params: SurveyAnalysisIn) -> list[str]:
@@ -107,10 +275,10 @@ def run_survey_analysis(db: Session, user: User, project: Project, params: Surve
     try:
         name = safe_name(params.filename)
     except ValueError:
-        raise ValueError("文件不存在")
+        raise SurveyInputError("文件不存在")
     path = workdir / "uploads" / name
     if not path.is_file():
-        raise ValueError("文件不存在")
+        raise SurveyInputError("文件不存在")
 
     # _load_dataframe 内部已把读取阶段的一切异常（无论是 ValueError 子类还是
     # 非 ValueError，如损坏 xlsx 触发的 zipfile.BadZipFile）统一收口为中文
@@ -119,7 +287,7 @@ def run_survey_analysis(db: Session, user: User, project: Project, params: Surve
 
     missing = [c for c in _referenced_columns(params) if c not in df.columns]
     if missing:
-        raise ValueError(f"以下列在数据中不存在：{', '.join(missing)}")
+        raise SurveyInputError(f"以下列在数据中不存在：{', '.join(missing)}")
 
     # result：喂给 build_survey_report 的内部结构（descriptives 保留为 DataFrame，
     # 与 report.py 的分节生成器期望的形状一致）。
@@ -132,8 +300,9 @@ def run_survey_analysis(db: Session, user: User, project: Project, params: Surve
         prof = stats.profile(df)
         result["profile"] = prof
         summary["profile"] = prof
-    except Exception as exc:  # noqa: BLE001 - 单步异常不中断链路，记录后继续
-        warnings.append(f"样本概况：{exc}")
+    except Exception:  # noqa: BLE001 - 单步异常不中断链路，细节只进服务端日志
+        logger.exception("问卷分析步骤失败: 样本概况")
+        warnings.append("样本概况无法计算")
 
     if len(params.likert_items) >= 2:
         try:
@@ -147,15 +316,16 @@ def run_survey_analysis(db: Session, user: User, project: Project, params: Surve
                 # 归一不等于"这一步没出问题"：若不额外记一条 warning，前端只能
                 # 看到 alpha=null 却没有任何解释，与 cronbach_alpha 直接抛异常
                 # 时（下面 except 分支会记 "信度分析：..."）体验不一致。
-                warnings.append("信度分析：Cronbach's α 无法计算（数据不满足计算条件）")
-        except Exception as exc:  # noqa: BLE001
+                warnings.append("信度分析无法计算")
+        except Exception:  # noqa: BLE001
             # 与 alpha 静默归一为 None 的分支（上方 if alpha is None）保持报告表现
             # 一致：无论是 cronbach_alpha 抛异常（记录不足/方差退化）还是未抛异常
             # 但结果非有限（含 inf），report.py 的 _add_alpha_section 都应能看到
             # alpha 键存在（值为 None）从而输出"信度分析"分节及"无法计算"说明，
             # 而不是让整节从报告里消失、只有 API JSON 的 warnings 里能看到。
             result["alpha"] = None
-            warnings.append(f"信度分析：{exc}")
+            logger.exception("问卷分析步骤失败: 信度分析")
+            warnings.append("信度分析无法计算")
 
     numeric_cols = df.select_dtypes(include="number").columns.tolist()
     if numeric_cols:
@@ -163,8 +333,9 @@ def run_survey_analysis(db: Session, user: User, project: Project, params: Surve
             desc = stats.descriptives(df, numeric_cols)
             result["descriptives"] = desc
             summary["descriptives"] = _descriptives_to_records(desc)
-        except Exception as exc:  # noqa: BLE001
-            warnings.append(f"描述性统计：{exc}")
+        except Exception:  # noqa: BLE001
+            logger.exception("问卷分析步骤失败: 描述性统计")
+            warnings.append("描述性统计无法计算")
 
     if params.dv:
         group_tests = []
@@ -172,8 +343,9 @@ def run_survey_analysis(db: Session, user: User, project: Project, params: Surve
             try:
                 gt = stats.group_test(df, params.dv, group_col)
                 group_tests.append({"label": group_col, **gt})
-            except Exception as exc:  # noqa: BLE001
-                warnings.append(f"差异检验[{group_col}]：{exc}")
+            except Exception:  # noqa: BLE001
+                logger.exception("问卷分析步骤失败: 差异检验[%s]", group_col)
+                warnings.append(f"差异检验[{group_col}]无法计算")
         if group_tests:
             result["group_tests"] = group_tests
             summary["group_tests"] = group_tests
@@ -187,48 +359,37 @@ def run_survey_analysis(db: Session, user: User, project: Project, params: Surve
             corr = stats.correlations(df, corr_cols)
             result["correlations"] = corr
             summary["correlations"] = corr
-        except Exception as exc:  # noqa: BLE001
-            warnings.append(f"相关分析：{exc}")
+        except Exception:  # noqa: BLE001
+            logger.exception("问卷分析步骤失败: 相关分析")
+            warnings.append("相关分析无法计算")
 
     if params.dv and params.ivs:
         try:
             reg = stats.ols_regression(df, params.dv, params.ivs)
             result["regression"] = reg
             summary["regression"] = reg
-        except Exception as exc:  # noqa: BLE001
-            warnings.append(f"回归分析：{exc}")
+        except Exception:  # noqa: BLE001
+            logger.exception("问卷分析步骤失败: 回归分析")
+            warnings.append("回归分析无法计算")
 
-    version = (
-        db.query(DeliverableVersion).filter_by(project_id=project.id, kind="report_docx").count() + 1
-    )
-    out_filename = f"问卷分析报告_v{version}.docx"
+    row = _reserve_deliverable(db, project.id)
+    out_filename = row.filename
+    output_dir = workdir / "outputs"
+    final_path = output_dir / out_filename
+    temp_path = output_dir / f".{Path(out_filename).stem}.{uuid4().hex}.tmp.docx"
     try:
-        build_survey_report(result, workdir / "outputs" / out_filename, title=params.title)
-    except Exception as exc:  # noqa: BLE001 - 与 _load_dataframe 同款收口：报告生成
-        # 阶段的异常面同样宽——既有 ValueError 系（report.py 内部防御被绕过时的
-        # 遗留风险），也有非 ValueError（如 doc.save 触碰磁盘时的 OSError）。不
-        # 收口的话，前者会被 routers/analyses.py 的 except ValueError 捕获后
-        # detail=str(exc) 把英文库内部消息泄漏给前端，后者则直接变成未处理的
-        # 500。统一翻译为中文 ValueError，与 _load_dataframe 的收口策略对等。
-        logger.warning("生成分析报告失败: %s: %s", type(exc).__name__, exc)
-        raise ValueError("生成分析报告失败") from exc
-
-    row = DeliverableVersion(
-        project_id=project.id,
-        kind="report_docx",
-        filename=out_filename,
-        version=version,
-    )
-    db.add(row)
-    db.commit()
-    db.refresh(row)
-
-    audit.record(
-        db,
-        "analysis.survey",
-        user_id=user.id,
-        detail={"project_id": project.id, "deliverable_id": row.id, "filename": out_filename},
-    )
+        build_survey_report(result, temp_path, title=params.title)
+        os.replace(temp_path, final_path)
+        audit.record(
+            db,
+            "analysis.survey",
+            user_id=user.id,
+            detail={"project_id": project.id, "deliverable_id": row.id, "filename": out_filename},
+        )
+    except Exception as exc:  # noqa: BLE001 - 内部细节只写日志，对外固定中文 500
+        logger.exception("生成或发布问卷分析报告失败")
+        _cleanup_failed_delivery(db, row, temp_path, final_path)
+        raise SurveyInternalError(_GENERIC_INTERNAL_ERROR) from exc
 
     return {
         "summary": summary,

@@ -5,6 +5,7 @@ import json
 
 import numpy as np
 import pandas as pd
+import pytest
 from docx import Document
 
 from tests.test_auth import auth_headers
@@ -142,6 +143,45 @@ def test_survey_analysis_missing_file_422(client):
 
     assert resp.status_code == 422
     assert resp.json()["detail"] == "文件不存在"
+
+
+@pytest.mark.parametrize(
+    ("patch", "expected_message"),
+    [
+        ({"title": ""}, "文本长度必须为 1 到 200 个字符"),
+        ({"title": "题" * 201}, "文本长度必须为 1 到 200 个字符"),
+        ({"filename": "f" * 201}, "文本长度必须为 1 到 200 个字符"),
+        ({"likert_items": ["q1", "q1"]}, "量表题项不能重复"),
+        ({"ivs": ["q1", "q1"]}, "自变量不能重复"),
+        ({"group_cols": ["gender", "gender"]}, "分组变量不能重复"),
+        ({"dv": "score", "ivs": ["q1", "score"]}, "因变量不能同时作为自变量"),
+        (
+            {"likert_items": [f"item_{index}" for index in range(101)]},
+            "量表题项最多包含 100 项",
+        ),
+        ({"ivs": ["x" * 201]}, "文本长度必须为 1 到 200 个字符"),
+    ],
+)
+def test_survey_analysis_invalid_parameter_contract_returns_422_without_deliverable(
+    client, patch, expected_message
+):
+    headers = auth_headers(client)
+    pid = _create_project(client, headers)
+    filename = _upload(client, headers, pid)
+    payload = _analysis_payload(filename)
+    payload.update(patch)
+
+    resp = client.post(
+        f"/api/projects/{pid}/analyses/survey",
+        json=payload,
+        headers=headers,
+    )
+
+    assert resp.status_code == 422
+    assert expected_message in json.dumps(resp.json(), ensure_ascii=False)
+    assert client.get(
+        f"/api/projects/{pid}/deliverables", headers=headers
+    ).json() == []
 
 
 def test_survey_analysis_xls_upload_returns_422_not_500(client):
@@ -404,6 +444,47 @@ def test_survey_analysis_step_failure_recorded_as_warning_without_aborting_chain
     # 分节标题及"无法计算"说明，只看 docx 的读者才知道信度分析被请求过。
     doc = _download_docx(client, headers, pid, did)
     _assert_alpha_unavailable_in_report(doc)
+
+
+def test_survey_analysis_step_warnings_are_stable_chinese_without_exception_text(
+    client, monkeypatch
+):
+    from app.engine.survey import stats as survey_stats
+
+    def _boom(*args, **kwargs):
+        raise RuntimeError("third-party English secret-value=42")
+
+    for name in (
+        "profile",
+        "cronbach_alpha",
+        "descriptives",
+        "group_test",
+        "correlations",
+        "ols_regression",
+    ):
+        monkeypatch.setattr(survey_stats, name, _boom)
+
+    headers = auth_headers(client)
+    pid = _create_project(client, headers)
+    filename = _upload(client, headers, pid)
+
+    resp = client.post(
+        f"/api/projects/{pid}/analyses/survey",
+        json=_analysis_payload(filename),
+        headers=headers,
+    )
+
+    assert resp.status_code == 200
+    assert resp.json()["warnings"] == [
+        "样本概况无法计算",
+        "信度分析无法计算",
+        "描述性统计无法计算",
+        "差异检验[gender]无法计算",
+        "相关分析无法计算",
+        "回归分析无法计算",
+    ]
+    assert "third-party" not in resp.text
+    assert "secret-value" not in resp.text
 
 
 def _inf_likert_csv_bytes() -> bytes:
@@ -682,12 +763,10 @@ def test_survey_analysis_column_name_with_noncharacter_returns_200(client):
     assert resp.status_code == 200
 
 
-def test_survey_analysis_report_generation_failure_returns_422_chinese_not_500(client, monkeypatch):
-    # build_survey_report(...) 在 chain.py 内此前是裸奔调用：report.py 内部
-    # 若仍有防御漏过的场景抛 ValueError，会被路由层 str(exc) 泄漏英文；若抛
-    # 非 ValueError（如 doc.save 触碰磁盘失败的 OSError），则直接变成未处理
-    # 的 500。这里用 monkeypatch 让 Document.save 必然抛 OSError，验证
-    # chain.py 已经把报告生成阶段收口成与 _load_dataframe 对等的中文 422。
+def test_survey_analysis_report_generation_failure_returns_generic_chinese_500(
+    client, monkeypatch
+):
+    # 报告写盘失败是服务端内部故障，不得伪装成用户输入 422，也不得泄漏磁盘细节。
     import docx.document
 
     def _boom(self, *args, **kwargs):
@@ -705,8 +784,57 @@ def test_survey_analysis_report_generation_failure_returns_422_chinese_not_500(c
         f"/api/projects/{pid}/analyses/survey", json=_analysis_payload(filename), headers=headers
     )
 
-    assert resp.status_code == 422
-    assert resp.json()["detail"] == "生成分析报告失败"
+    assert resp.status_code == 500
+    assert resp.json()["detail"] == "服务器内部错误，请稍后重试"
+    assert "disk full" not in resp.text
+
+
+def test_survey_analysis_source_permission_failure_returns_generic_500(
+    client, monkeypatch
+):
+    from pathlib import Path
+
+    headers = auth_headers(client)
+    pid = _create_project(client, headers)
+    filename = _upload(client, headers, pid)
+
+    def _denied(self):
+        raise PermissionError("private storage path")
+
+    monkeypatch.setattr(Path, "read_bytes", _denied)
+
+    resp = client.post(
+        f"/api/projects/{pid}/analyses/survey",
+        json=_analysis_payload(filename),
+        headers=headers,
+    )
+
+    assert resp.status_code == 500
+    assert resp.json()["detail"] == "服务器内部错误，请稍后重试"
+    assert "private storage path" not in resp.text
+
+
+def test_survey_analysis_parser_memory_exhaustion_returns_generic_503(
+    client, monkeypatch
+):
+    headers = auth_headers(client)
+    pid = _create_project(client, headers)
+    filename = _upload(client, headers, pid)
+
+    def _out_of_memory(*args, **kwargs):
+        raise MemoryError("allocator internals")
+
+    monkeypatch.setattr(pd, "read_csv", _out_of_memory)
+
+    resp = client.post(
+        f"/api/projects/{pid}/analyses/survey",
+        json=_analysis_payload(filename),
+        headers=headers,
+    )
+
+    assert resp.status_code == 503
+    assert resp.json()["detail"] == "服务暂时不可用，请稍后重试"
+    assert "allocator internals" not in resp.text
 
 
 def test_survey_analysis_other_users_project_404(client):

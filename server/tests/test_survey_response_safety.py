@@ -94,13 +94,14 @@ def test_missing_column_error_with_lone_surrogate_bypassing_input_cleaning_retur
 ):
     # 输出侧兜底的独立验证：不依赖 SurveyAnalysisIn 的输入侧清洗——直接
     # monkeypatch run_survey_analysis 让它抛出一个手工构造、含孤立代理的
-    # ValueError（模拟"输入侧未来又漏了某个字段/某条路径"的场景），验证
+    # SurveyInputError（模拟"输入侧未来又漏了某个字段/某条路径"的场景），验证
     # main.py 的 SafeJSONResponse 独立生效：响应渲染阶段不会再因孤立代理抛
     # UnicodeEncodeError 变成裸 500。
     import app.routers.analyses as analyses_module
+    from app.engine.survey.chain import SurveyInputError
 
     def _boom(db, user, project, payload):
-        raise ValueError("以下列在数据中不存在：满意度\ud83d")
+        raise SurveyInputError("以下列在数据中不存在：满意度\ud83d")
 
     monkeypatch.setattr(analyses_module, "run_survey_analysis", _boom)
 

@@ -147,11 +147,17 @@ class SafeJSONResponse(JSONResponse):
 def create_app() -> FastAPI:
     # 导入模型以注册全部表（models/__init__.py 汇总导出）
     import app.models  # noqa: F401
-    from app.core.db import Base, SessionLocal, engine
+    from app.core.db import (
+        Base,
+        SessionLocal,
+        engine,
+        ensure_deliverable_version_uniqueness,
+    )
     from app.seed import seed_plans
 
     Path("data").mkdir(exist_ok=True)
     Base.metadata.create_all(engine)
+    ensure_deliverable_version_uniqueness(engine)
     with SessionLocal() as db:
         seed_plans(db)
 

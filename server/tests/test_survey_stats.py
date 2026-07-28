@@ -202,22 +202,34 @@ def test_group_test_three_groups_uses_anova():
     assert len(result["groups"]) == 3
 
 
-def test_group_test_single_member_group_returns_none_not_nan():
-    """退化输入（某分组仅 1 人）下 std/effect_size 本应是未定义值；必须归一为
-    None 而非 NaN——starlette 的 JSONResponse 用 json.dumps(allow_nan=False)，
-    NaN 会让整条链路的响应在序列化阶段崩成 500。"""
-    import json
-
+def test_group_test_rejects_group_with_only_one_usable_sample():
+    """任一分组只有一条有效记录时，组内方差和残差自由度不足，不能执行检验。"""
     from app.engine.survey.stats import group_test
 
     df = pd.DataFrame({"score": [1, 2, 3, 9], "grp": ["A", "A", "A", "B"]})
 
-    result = group_test(df, "score", "grp")
+    with pytest.raises(ValueError, match="每个分组至少需要两条有效记录"):
+        group_test(df, "score", "grp")
 
-    single_member = next(g for g in result["groups"] if g["name"] == "B")
-    assert single_member["std"] is None
-    assert result["effect_size"] is None
-    json.dumps(result, allow_nan=False)  # 不应抛异常
+
+def test_group_test_rejects_one_usable_group():
+    """缺失值清理后只剩一个分组时，不能错误进入 ANOVA 分支。"""
+    from app.engine.survey.stats import group_test
+
+    df = pd.DataFrame({"score": [1.0, 2.0, 3.0, None], "grp": ["A", "A", "A", "B"]})
+
+    with pytest.raises(ValueError, match="差异检验至少需要两个有效分组"):
+        group_test(df, "score", "grp")
+
+
+def test_group_test_rejects_anova_without_residual_degrees_of_freedom():
+    """多组 ANOVA 的总有效样本数必须大于分组数，保证残差自由度为正。"""
+    from app.engine.survey.stats import group_test
+
+    df = pd.DataFrame({"score": [1.0, 2.0, 3.0], "grp": ["A", "B", "C"]})
+
+    with pytest.raises(ValueError, match="每个分组至少需要两条有效记录"):
+        group_test(df, "score", "grp")
 
 
 def test_group_test_constant_dv_returns_none_not_nan_for_levene_and_p():
@@ -256,6 +268,24 @@ def test_group_test_constant_groups_different_means_effect_size_is_none():
 
     result = group_test(df, "score", "grp")
 
+    assert result["effect_size"] is None
+    json.dumps(result, allow_nan=False)
+
+
+def test_group_test_constant_three_group_dv_has_undefined_eta_squared():
+    """三个有效分组的因变量全为常量时，eta² 是 0/0，必须返回 None。"""
+    import json
+
+    from app.engine.survey.stats import group_test
+
+    df = pd.DataFrame({
+        "score": [5.0] * 9,
+        "grp": ["A"] * 3 + ["B"] * 3 + ["C"] * 3,
+    })
+
+    result = group_test(df, "score", "grp")
+
+    assert result["method"] == "ANOVA"
     assert result["effect_size"] is None
     json.dumps(result, allow_nan=False)
 
@@ -326,6 +356,30 @@ def test_correlations_constant_column_returns_none_not_nan():
 
     assert result[0]["r"] is None
     assert result[0]["p"] is None
+    json.dumps(result, allow_nan=False)
+
+
+def test_correlations_preserves_valid_pairs_when_another_pair_is_too_sparse():
+    """一个变量只有一条有效记录时，只标记涉及它的 pair，无损保留其他有效 pair。"""
+    import json
+
+    from app.engine.survey.stats import correlations
+
+    df = pd.DataFrame({
+        "a": [1.0, 2.0, 3.0, 4.0],
+        "b": [2.0, 4.0, 6.0, 8.0],
+        "sparse": [9.0, None, None, None],
+    })
+
+    result = correlations(df, ["a", "b", "sparse"])
+    pairs = {(row["x"], row["y"]): row for row in result}
+
+    assert pairs[("a", "b")]["r"] == pytest.approx(1.0)
+    assert pairs[("a", "b")]["p"] < 0.001
+    assert pairs[("a", "sparse")]["r"] is None
+    assert pairs[("a", "sparse")]["p"] is None
+    assert pairs[("b", "sparse")]["r"] is None
+    assert pairs[("b", "sparse")]["p"] is None
     json.dumps(result, allow_nan=False)
 
 

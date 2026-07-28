@@ -1,5 +1,6 @@
 """问卷统计核心：纯函数集合，输入 pandas 对象，输出 dict/DataFrame，不做任何 IO。"""
 
+import logging
 import math
 
 import numpy as np
@@ -7,6 +8,8 @@ import pandas as pd
 import statsmodels.api as sm
 from scipy import stats as scipy_stats
 from statsmodels.stats.outliers_influence import variance_inflation_factor
+
+logger = logging.getLogger(__name__)
 
 
 def _finite(value: float) -> float | None:
@@ -84,6 +87,12 @@ def group_test(df: pd.DataFrame, dv: str, group: str) -> dict:
     grouped = data.groupby(group)[dv]
     names = list(grouped.groups.keys())
     samples = [grouped.get_group(name).to_numpy(dtype=float) for name in names]
+    if len(samples) < 2:
+        raise ValueError("差异检验至少需要两个有效分组")
+    if any(len(sample) < 2 for sample in samples):
+        raise ValueError("每个分组至少需要两条有效记录")
+    if sum(len(sample) for sample in samples) - len(samples) <= 0:
+        raise ValueError("差异检验的残差自由度不足")
     group_stats = [
         {
             "name": str(name),
@@ -133,13 +142,13 @@ def group_test(df: pd.DataFrame, dv: str, group: str) -> dict:
     grand_mean = data[dv].mean()
     ss_between = sum(len(s) * (s.mean() - grand_mean) ** 2 for s in samples)
     ss_total = float(((data[dv] - grand_mean) ** 2).sum())
-    eta_sq = ss_between / ss_total if ss_total else 0.0
+    eta_sq = ss_between / ss_total if ss_total else None
     return {
         "method": "ANOVA",
         "levene_p": _finite(levene_p_value),
         "stat": _finite(stat),
         "p": _finite(p),
-        "effect_size": _finite(eta_sq),
+        "effect_size": None if eta_sq is None else _finite(eta_sq),
         "effect_name": "eta²",
         "groups": group_stats,
     }
@@ -151,8 +160,16 @@ def correlations(df: pd.DataFrame, cols: list[str]) -> list[dict]:
     for i in range(len(cols)):
         for j in range(i + 1, len(cols)):
             x, y = cols[i], cols[j]
-            pair = df[[x, y]].dropna()
-            r, p = scipy_stats.pearsonr(pair[x], pair[y])
+            pair = df[[x, y]].replace([np.inf, -np.inf], np.nan).dropna()
+            if len(pair) < 2 or pair[x].nunique() < 2 or pair[y].nunique() < 2:
+                result.append({"x": x, "y": y, "r": None, "p": None})
+                continue
+            try:
+                r, p = scipy_stats.pearsonr(pair[x], pair[y])
+            except Exception:  # noqa: BLE001 - 单个无效 pair 不得中断其他相关结果
+                logger.exception("相关分析变量对计算失败: %s / %s", x, y)
+                result.append({"x": x, "y": y, "r": None, "p": None})
+                continue
             result.append({"x": x, "y": y, "r": _finite(r), "p": _finite(p)})
     return result
 
