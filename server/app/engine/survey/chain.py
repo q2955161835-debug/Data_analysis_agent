@@ -221,7 +221,7 @@ def _resolved_xlsx_worksheets(archive: ZipFile):
             raise ValueError("工作表缺少有效关系")
         relationship = relationships[relationship_id]
         if not relationship.get("Type", "").endswith("/worksheet"):
-            continue
+            raise ValueError("不支持的工作表关系类型")
         if relationship.get("TargetMode", "Internal").lower() != "internal":
             raise ValueError("不支持外部工作表关系")
         member_name = _normalize_xlsx_relationship_target(

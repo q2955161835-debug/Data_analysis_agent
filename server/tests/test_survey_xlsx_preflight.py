@@ -33,6 +33,7 @@ def _worksheet_relationship_variant(
     *,
     target: str,
     target_mode: str | None = None,
+    relationship_type: str | None = None,
     move_part: bool = False,
 ) -> bytes:
     with ZipFile(io.BytesIO(source)) as archive:
@@ -52,6 +53,8 @@ def _worksheet_relationship_variant(
         else str(PurePosixPath("xl") / old_target)
     )
     worksheet_rel.set("Target", target)
+    if relationship_type is not None:
+        worksheet_rel.set("Type", relationship_type)
     if target_mode is None:
         worksheet_rel.attrib.pop("TargetMode", None)
     else:
@@ -191,6 +194,26 @@ def test_xlsx_preflight_checks_nonstandard_relationship_worksheet_target(monkeyp
     monkeypatch.setattr(chain_module, "_MAX_XLSX_ROWS", 10)
 
     with pytest.raises(SurveyInputError, match="Excel 文件过大或结构过于复杂"):
+        _preflight_xlsx(source)
+
+
+def test_xlsx_preflight_rejects_sheet_relationship_with_unexpected_type(monkeypatch):
+    import app.engine.survey.chain as chain_module
+    from app.engine.survey.chain import SurveyInputError, _preflight_xlsx
+
+    source = _worksheet_relationship_variant(
+        _workbook_bytes(cells=[(11, 1)]),
+        target="worksheets/sheet1.xml",
+        relationship_type="https://example.test/relationships/custom-sheet",
+    )
+    workbook = load_workbook(io.BytesIO(source), read_only=True)
+    try:
+        assert workbook.active.max_row == 11
+    finally:
+        workbook.close()
+    monkeypatch.setattr(chain_module, "_MAX_XLSX_ROWS", 10)
+
+    with pytest.raises(SurveyInputError, match="无法解析数据文件"):
         _preflight_xlsx(source)
 
 
