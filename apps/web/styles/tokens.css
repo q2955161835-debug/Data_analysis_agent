@@ -1,0 +1,98 @@
+:root,
+:root[data-theme="dark"] {
+  --bg-canvas: #03070b;
+  --bg-subtle: #071018;
+  --bg-surface: #09131c;
+  --bg-elevated: #0d1923;
+  --bg-overlay: rgb(1 5 9 / 76%);
+  --text-primary: #eef7ff;
+  --text-secondary: #a9bac8;
+  --text-muted: #748694;
+  --text-inverse: #031019;
+  --border-default: #20303c;
+  --border-strong: #354957;
+  --focus-ring: #68a7ff;
+  --accent-primary: #4388f5;
+  --accent-primary-strong: #236fd9;
+  --accent-cyan: #35d4c8;
+  --accent-cyan-text: #65eee1;
+  --accent-purple: #8d62f4;
+  --accent-purple-text: #bd9cff;
+  --success: #35cda3;
+  --success-text: #6ce8c4;
+  --success-surface: rgb(32 172 128 / 11%);
+  --warning: #e9a72d;
+  --warning-text: #ffc65c;
+  --warning-surface: rgb(218 143 12 / 11%);
+  --danger: #f07767;
+  --danger-text: #ff9b8d;
+  --danger-surface: rgb(217 74 61 / 12%);
+  --neutral-surface: rgb(143 164 181 / 9%);
+  --selection-surface: rgb(94 77 219 / 18%);
+  --control-surface: #0a131c;
+  --control-hover: #101f2b;
+  --table-stripe: rgb(68 102 124 / 7%);
+  --shadow-drawer: 0 24px 64px rgb(0 0 0 / 48%);
+  --shadow-focus: 0 0 0 3px rgb(63 137 247 / 20%);
+  --auth-glow: rgb(41 139 208 / 14%);
+  --auth-node: rgb(53 212 200 / 36%);
+  --auth-link: rgb(92 142 192 / 22%);
+}
+
+:root[data-theme="light"] {
+  --bg-canvas: #f5f8fc;
+  --bg-subtle: #edf3f8;
+  --bg-surface: #ffffff;
+  --bg-elevated: #f9fbfe;
+  --bg-overlay: rgb(25 40 54 / 28%);
+  --text-primary: #122231;
+  --text-secondary: #435768;
+  --text-muted: #687b8b;
+  --text-inverse: #ffffff;
+  --border-default: #d5e0e9;
+  --border-strong: #b8c9d7;
+  --focus-ring: #176fd1;
+  --accent-primary: #196fd1;
+  --accent-primary-strong: #0c58ae;
+  --accent-cyan: #0c9f98;
+  --accent-cyan-text: #087c76;
+  --accent-purple: #6c46d5;
+  --accent-purple-text: #5935bd;
+  --success: #168d6e;
+  --success-text: #126f59;
+  --success-surface: #e8f7f2;
+  --warning: #bc6b00;
+  --warning-text: #925300;
+  --warning-surface: #fff5df;
+  --danger: #c94a3c;
+  --danger-text: #a7352b;
+  --danger-surface: #fff0ed;
+  --neutral-surface: #edf3f7;
+  --selection-surface: #eee9ff;
+  --control-surface: #ffffff;
+  --control-hover: #eef4f9;
+  --table-stripe: #f7fafc;
+  --shadow-drawer: 0 24px 64px rgb(40 63 82 / 22%);
+  --shadow-focus: 0 0 0 3px rgb(23 111 209 / 16%);
+  --auth-glow: rgb(40 123 190 / 8%);
+  --auth-node: rgb(12 159 152 / 24%);
+  --auth-link: rgb(74 119 164 / 16%);
+}
+
+:root {
+  --radius-control: 8px;
+  --radius-panel: 10px;
+  --radius-drawer: 12px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-12: 48px;
+  --duration-fast: 160ms;
+  --duration-theme: 180ms;
+  --font-ui: Inter, "PingFang SC", "Microsoft YaHei", "Noto Sans SC",
+    system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", "Cascadia Code", Consolas, monospace;
+}

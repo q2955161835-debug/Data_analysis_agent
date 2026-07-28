@@ -1,0 +1,7 @@
+@import "tailwindcss";
+@import "../styles/tokens.css";
+@import "../styles/base.css";
+@import "../styles/ui.css";
+@import "../styles/table.css";
+@import "../styles/auth.css";
+@import "../styles/auth-responsive.css";
