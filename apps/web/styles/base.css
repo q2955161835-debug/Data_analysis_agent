@@ -18,6 +18,9 @@ body {
   font-weight: 400;
   line-height: 1.6;
   text-rendering: optimizeLegibility;
+}
+
+html[data-theme-transition="ready"] body {
   transition:
     background-color var(--duration-theme) ease,
     color var(--duration-theme) ease;

@@ -41,6 +41,14 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     applyTheme(theme);
   }, [initialized, theme]);
 
+  useEffect(() => {
+    if (!initialized) return;
+    document.documentElement.dataset.themeTransition = "ready";
+    return () => {
+      delete document.documentElement.dataset.themeTransition;
+    };
+  }, [initialized]);
+
   const value = useMemo(() => ({ theme, setTheme }), [theme]);
 
   return (
