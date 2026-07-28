@@ -1,6 +1,11 @@
 export const zhWorkspace = {
   "workspace.back": "返回项目门户",
   "workspace.conversation": "对话",
+  "workspace.tabs": "项目工作区",
+  "workspace.executions": "执行",
+  "workspace.files": "文件",
+  "workspace.analysis": "分析",
+  "workspace.deliverables": "交付物",
   "workspace.loading": "正在加载项目工作台…",
   "workspace.loadError": "无法加载项目工作台",
   "workspace.messagesLoading": "正在加载对话消息…",
@@ -48,6 +53,11 @@ export const zhWorkspace = {
 export const enWorkspace: Record<keyof typeof zhWorkspace, string> = {
   "workspace.back": "Back to project portal",
   "workspace.conversation": "Conversation",
+  "workspace.tabs": "Project workspace",
+  "workspace.executions": "Executions",
+  "workspace.files": "Files",
+  "workspace.analysis": "Analysis",
+  "workspace.deliverables": "Deliverables",
   "workspace.loading": "Loading project workspace…",
   "workspace.loadError": "Could not load the project workspace",
   "workspace.messagesLoading": "Loading conversation messages…",

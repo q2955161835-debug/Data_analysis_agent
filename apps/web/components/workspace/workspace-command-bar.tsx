@@ -1,17 +1,22 @@
-import { ArrowLeft, MessageSquareText } from "lucide-react";
+import { ArrowLeft } from "lucide-react";
 
 import { useI18n } from "@/components/providers/i18n-provider";
 import { Status } from "@/components/ui";
 import type { Conversation, Project } from "@/lib/contracts";
 
 import { ModeBadge } from "./mode-badge";
+import { WorkspaceTabs, type WorkspaceTab } from "./workspace-tabs";
 
 export function WorkspaceCommandBar({
   project,
   conversation,
+  activeTab,
+  onTabChange,
 }: {
   project: Project;
   conversation: Conversation | null;
+  activeTab: WorkspaceTab;
+  onTabChange: (tab: WorkspaceTab) => void;
 }) {
   const { t } = useI18n();
   return (
@@ -31,12 +36,7 @@ export function WorkspaceCommandBar({
           {conversation ? <ModeBadge mode={conversation.mode} /> : null}
         </div>
       </div>
-      <nav aria-label={t("workspace.conversation")}>
-        <span aria-current="page">
-          <MessageSquareText size={16} aria-hidden />
-          {t("workspace.conversation")}
-        </span>
-      </nav>
+      <WorkspaceTabs active={activeTab} onChange={onTabChange} />
     </div>
   );
 }

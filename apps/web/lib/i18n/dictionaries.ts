@@ -1,4 +1,5 @@
 import { enPortal, zhPortal } from "./portal-dictionary";
+import { enData, zhData } from "./data-dictionary";
 import { enWorkspace, zhWorkspace } from "./workspace-dictionary";
 
 export const zhCN = {
@@ -58,6 +59,7 @@ export const zhCN = {
   "errors.generic.unavailable": "服务暂时不可用，请稍后重试。",
   ...zhPortal,
   ...zhWorkspace,
+  ...zhData,
 } as const;
 
 export type MessageKey = keyof typeof zhCN;
@@ -119,4 +121,5 @@ export const en: Record<MessageKey, string> = {
   "errors.generic.unavailable": "The service is temporarily unavailable. Try again.",
   ...enPortal,
   ...enWorkspace,
+  ...enData,
 };

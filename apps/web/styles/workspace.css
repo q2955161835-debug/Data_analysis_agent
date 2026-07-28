@@ -34,15 +34,29 @@
   margin: 0;
 }
 
-.workspace-command nav span {
+.workspace-tabs {
+  display: flex;
+  overflow-x: auto;
+}
+
+.workspace-tabs button {
   display: inline-flex;
   min-height: 44px;
   align-items: center;
   gap: var(--space-2);
   padding: 0 var(--space-4);
-  border-bottom: 2px solid var(--accent-cyan);
-  color: var(--text-primary);
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
   font-weight: 600;
+  white-space: nowrap;
+}
+
+.workspace-tabs button[aria-selected="true"] {
+  border-bottom-color: var(--accent-cyan);
+  color: var(--text-primary);
 }
 
 .workspace-grid {

@@ -1,0 +1,245 @@
+.data-panel {
+  display: grid;
+  gap: var(--space-6);
+}
+
+.panel-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding-bottom: var(--space-4);
+  border-bottom: 1px solid var(--border-default);
+}
+
+.panel-heading h2,
+.panel-heading p,
+.execution-list h3,
+.analysis-visuals h3,
+.analysis-evidence h3 {
+  margin: 0;
+}
+
+.panel-heading p {
+  margin-top: var(--space-1);
+  color: var(--text-secondary);
+}
+
+.execution-form,
+.upload-form,
+.analysis-form {
+  display: grid;
+  gap: var(--space-4);
+  padding: var(--space-4);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-panel);
+  background: var(--bg-elevated);
+}
+
+.execution-form label,
+.upload-form label,
+.analysis-form label {
+  display: grid;
+  gap: var(--space-2);
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+.execution-form textarea,
+.execution-form input,
+.upload-form input,
+.analysis-form textarea,
+.analysis-form input,
+.analysis-form select {
+  width: 100%;
+  min-height: 42px;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-control);
+  background: var(--control-surface);
+  color: var(--text-primary);
+}
+
+.execution-form textarea,
+.analysis-form textarea {
+  resize: vertical;
+}
+
+.execution-form textarea,
+.execution-card pre,
+.analysis-evidence pre,
+.studio-detail {
+  font-family: var(--font-mono);
+}
+
+.execution-form {
+  grid-template-columns: minmax(0, 1fr) 150px;
+}
+
+.execution-form label:first-child {
+  grid-row: span 2;
+}
+
+.execution-form .ui-button,
+.upload-form .ui-button,
+.analysis-form .ui-button {
+  justify-self: start;
+}
+
+.upload-form {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+}
+
+.execution-list {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.execution-card {
+  padding: var(--space-4);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-panel);
+  background: var(--bg-elevated);
+}
+
+.execution-card summary {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  color: var(--text-secondary);
+  cursor: pointer;
+  font-size: 12px;
+}
+
+.execution-card h4 {
+  margin: var(--space-4) 0 var(--space-1);
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.execution-card pre,
+.analysis-evidence pre {
+  max-width: 100%;
+  margin: var(--space-2) 0 0;
+  padding: var(--space-3);
+  overflow: auto;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-control);
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.execution-stderr {
+  color: var(--danger-text) !important;
+}
+
+.execution-waterfall {
+  height: 8px;
+  margin-top: var(--space-3);
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--neutral-surface);
+}
+
+.execution-waterfall span {
+  display: block;
+  height: 100%;
+  background: var(--danger);
+}
+
+.execution-waterfall span[data-status="ok"] {
+  background: var(--success);
+}
+
+.execution-waterfall span[data-status="timeout"] {
+  background: var(--warning);
+}
+
+.execution-images {
+  display: grid;
+  gap: var(--space-3);
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+}
+
+.execution-images img {
+  width: 100%;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-control);
+}
+
+.analysis-form {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.analysis-form label:nth-child(3),
+.analysis-form label:nth-child(4),
+.analysis-form .ui-button {
+  grid-column: 1 / -1;
+}
+
+.analysis-success,
+.analysis-warnings,
+.analysis-empty,
+.analysis-evidence {
+  padding: var(--space-4);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-panel);
+  background: var(--bg-elevated);
+}
+
+.analysis-success {
+  border-color: var(--success);
+  background: var(--success-surface);
+  color: var(--success-text);
+}
+
+.analysis-warnings {
+  border-color: var(--warning);
+  background: var(--warning-surface);
+  color: var(--warning-text);
+}
+
+.analysis-warnings h3 {
+  margin-bottom: var(--space-2);
+}
+
+.analysis-chart-grid {
+  display: grid;
+  gap: var(--space-4);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin-top: var(--space-3);
+}
+
+.analysis-chart {
+  min-width: 0;
+  padding: var(--space-4);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-panel);
+  background: var(--bg-elevated);
+}
+
+.analysis-chart h4,
+.analysis-chart p {
+  margin: 0;
+}
+
+.analysis-chart p {
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+.analysis-chart__host {
+  width: 100%;
+  height: 260px;
+}
+
+.analysis-evidence ol {
+  display: grid;
+  gap: var(--space-4);
+  margin: var(--space-4) 0 0;
+  padding-left: 24px;
+}

@@ -1,4 +1,5 @@
 import { Plus } from "lucide-react";
+import { useState } from "react";
 
 import { useI18n } from "@/components/providers/i18n-provider";
 import { ProductHeader } from "@/components/portal/product-header";
@@ -17,6 +18,8 @@ import { ConversationTree } from "./conversation-tree";
 import { DataPulse } from "./data-pulse";
 import { ModeDialog } from "./mode-dialog";
 import { WorkspaceCommandBar } from "./workspace-command-bar";
+import { WorkspaceDataPanel } from "./workspace-data-panel";
+import type { WorkspaceTab } from "./workspace-tabs";
 
 type WorkspaceLayoutProps = {
   data: {
@@ -69,6 +72,7 @@ export function WorkspaceLayout({
   onCreate,
 }: WorkspaceLayoutProps) {
   const { t } = useI18n();
+  const [activeTab, setActiveTab] = useState<WorkspaceTab>("conversation");
   const ownsMessages =
     selectedConversation !== null &&
     selectedConversation.id === selectedId &&
@@ -82,6 +86,8 @@ export function WorkspaceLayout({
       <WorkspaceCommandBar
         project={data.project}
         conversation={selectedConversation}
+        activeTab={activeTab}
+        onTabChange={setActiveTab}
       />
       {actionError ? (
         <p className="workspace-action-error" role="alert">
@@ -104,8 +110,18 @@ export function WorkspaceLayout({
             onSelect={onSelect}
           />
         </aside>
-        <div className="workspace-canvas">
-          {visibleMessageError ? (
+        <div
+          id={`workspace-panel-${activeTab}`}
+          className="workspace-canvas"
+          role="tabpanel"
+          aria-labelledby={`workspace-tab-${activeTab}`}
+        >
+          {activeTab !== "conversation" ? (
+            <WorkspaceDataPanel
+              active={activeTab}
+              projectId={data.project.id}
+            />
+          ) : visibleMessageError ? (
             <ErrorState
               title={t("workspace.messagesError")}
               description={t(visibleMessageError)}

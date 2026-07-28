@@ -1,0 +1,22 @@
+.analysis-evidence p {
+  margin: var(--space-1) 0 0;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 720px) {
+  .execution-form,
+  .upload-form,
+  .analysis-form,
+  .analysis-chart-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .execution-form label:first-child,
+  .analysis-form label:nth-child(3),
+  .analysis-form label:nth-child(4),
+  .analysis-form .ui-button {
+    grid-column: auto;
+    grid-row: auto;
+  }
+}
