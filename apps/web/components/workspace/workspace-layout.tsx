@@ -1,5 +1,5 @@
 import { Plus } from "lucide-react";
-import { useState } from "react";
+import { useCallback, useRef, useState } from "react";
 
 import { useI18n } from "@/components/providers/i18n-provider";
 import { ProductHeader } from "@/components/portal/product-header";
@@ -7,6 +7,8 @@ import { Button, EmptyState, ErrorState } from "@/components/ui";
 import type {
   Conversation,
   ConversationMode,
+  Deliverable,
+  Execution,
   Message,
   Project,
   UsageSummary,
@@ -52,6 +54,12 @@ type WorkspaceLayoutProps = {
   onCreate: (mode: ConversationMode) => void;
 };
 
+type LoadedDataEvents = {
+  projectId: number;
+  executions: Execution[];
+  deliverables: Deliverable[];
+};
+
 export function WorkspaceLayout({
   data,
   selectedId,
@@ -73,8 +81,50 @@ export function WorkspaceLayout({
 }: WorkspaceLayoutProps) {
   const { t } = useI18n();
   const [activeTab, setActiveTab] = useState<WorkspaceTab>("conversation");
+  const [loadedEvents, setLoadedEvents] = useState<LoadedDataEvents>(() => ({
+    projectId: data.project.id,
+    executions: [],
+    deliverables: [],
+  }));
+  const activeProjectId = useRef(data.project.id);
+  activeProjectId.current = data.project.id;
+  const visibleEvents =
+    loadedEvents.projectId === data.project.id
+      ? loadedEvents
+      : {
+          projectId: data.project.id,
+          executions: [],
+          deliverables: [],
+        };
+  const onExecutionsLoaded = useCallback(
+    (sourceProjectId: number, rows: Execution[]) => {
+      if (activeProjectId.current !== sourceProjectId) return;
+      setLoadedEvents((current) => ({
+        projectId: sourceProjectId,
+        executions: rows,
+        deliverables:
+          current.projectId === sourceProjectId ? current.deliverables : [],
+      }));
+    },
+    [],
+  );
+  const onDeliverablesLoaded = useCallback(
+    (sourceProjectId: number, rows: Deliverable[]) => {
+      if (activeProjectId.current !== sourceProjectId) return;
+      setLoadedEvents((current) => ({
+        projectId: sourceProjectId,
+        executions:
+          current.projectId === sourceProjectId ? current.executions : [],
+        deliverables: rows,
+      }));
+    },
+    [],
+  );
   const ownsMessages =
     selectedConversation !== null &&
+    data.conversations.some(
+      (conversation) => conversation.id === selectedConversation.id,
+    ) &&
     selectedConversation.id === selectedId &&
     messagesConversationId === selectedId;
   const visibleMessages = ownsMessages ? messages : [];
@@ -120,6 +170,8 @@ export function WorkspaceLayout({
             <WorkspaceDataPanel
               active={activeTab}
               projectId={data.project.id}
+              onExecutionsLoaded={onExecutionsLoaded}
+              onDeliverablesLoaded={onDeliverablesLoaded}
             />
           ) : visibleMessageError ? (
             <ErrorState
@@ -152,7 +204,11 @@ export function WorkspaceLayout({
           )}
         </div>
         <aside className="workspace-right">
-          <DataPulse messages={visibleMessages} />
+          <DataPulse
+            messages={visibleMessages}
+            executions={visibleEvents.executions}
+            deliverables={visibleEvents.deliverables}
+          />
         </aside>
       </main>
       <ModeDialog

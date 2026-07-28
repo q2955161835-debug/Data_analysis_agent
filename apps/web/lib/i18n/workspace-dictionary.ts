@@ -44,10 +44,14 @@ export const zhWorkspace = {
   "fork.pending": "正在创建分支…",
   "pulse.title": "数据脉冲",
   "pulse.description": "按真实时间排列的当前证据。",
-  "pulse.scope": "仅包含当前已加载且带时间戳的消息；这不是完整审计流。",
+  "pulse.scope":
+    "仅包含当前已加载且带真实时间戳的消息、执行与交付物；这不是完整审计流。",
   "pulse.emptyTitle": "暂无真实事件",
-  "pulse.emptyDescription": "发送消息后，带真实时间戳的事件会显示在这里。",
+  "pulse.emptyDescription":
+    "发送消息后，或在加载执行、生成交付物后，带真实时间戳的事件会显示在这里。",
   "pulse.messageSource": "当前对话消息",
+  "pulse.executionSource": "代码执行",
+  "pulse.deliverableSource": "项目交付物",
 } as const;
 
 export const enWorkspace: Record<keyof typeof zhWorkspace, string> = {
@@ -104,9 +108,11 @@ export const enWorkspace: Record<keyof typeof zhWorkspace, string> = {
   "pulse.title": "Data Pulse",
   "pulse.description": "Current evidence ordered by real timestamps.",
   "pulse.scope":
-    "Includes only currently loaded messages with timestamps; this is not a complete audit trail.",
+    "Includes only currently loaded messages, executions, and deliverables with real timestamps; this is not a complete audit trail.",
   "pulse.emptyTitle": "No real events yet",
   "pulse.emptyDescription":
-    "After you send a message, timestamped events appear here.",
+    "After a message is sent, or executions and deliverables are loaded, real timestamped events appear here.",
   "pulse.messageSource": "Current conversation message",
+  "pulse.executionSource": "Code execution",
+  "pulse.deliverableSource": "Project deliverable",
 };

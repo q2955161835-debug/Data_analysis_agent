@@ -1,7 +1,7 @@
 "use client";
 
 import { BarChart3 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { useI18n } from "@/components/providers/i18n-provider";
 import { Button, ErrorState } from "@/components/ui";
@@ -41,6 +41,29 @@ export function AnalysisPanel({ projectId }: { projectId: number }) {
   } | null>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const activeProjectId = useRef(projectId);
+  const mutationVersion = useRef(0);
+  const defaultTitle = useRef(t("analysis.defaultTitle"));
+  defaultTitle.current = t("analysis.defaultTitle");
+
+  if (activeProjectId.current !== projectId) {
+    activeProjectId.current = projectId;
+    mutationVersion.current += 1;
+  }
+
+  useLayoutEffect(() => {
+    setFiles(null);
+    setFilename("");
+    setTitle(defaultTitle.current);
+    setLikert("");
+    setIvs("");
+    setDv("");
+    setGroups("");
+    setResponse(null);
+    setPending(false);
+    setError(null);
+  }, [projectId]);
+
   const analysisState = pending
     ? "loading"
     : error
@@ -73,6 +96,11 @@ export function AnalysisPanel({ projectId }: { projectId: number }) {
 
   async function submit() {
     if (!filename || pending) return;
+    const sourceProjectId = projectId;
+    const version = ++mutationVersion.current;
+    const isCurrent = () =>
+      activeProjectId.current === sourceProjectId &&
+      mutationVersion.current === version;
     const inputs: AnalysisInputs = {
       filename,
       title: title.trim() || t("analysis.defaultTitle"),
@@ -86,14 +114,16 @@ export function AnalysisPanel({ projectId }: { projectId: number }) {
     setResponse(null);
     try {
       const value = await api<SurveyAnalysisResponse>(
-        `/projects/${projectId}/analyses/survey`,
+        `/projects/${sourceProjectId}/analyses/survey`,
         { method: "POST", body: JSON.stringify(inputs) },
       );
+      if (!isCurrent()) return;
       setResponse({ inputs, value });
     } catch (reason) {
+      if (!isCurrent()) return;
       setError(errorKey(reason));
     } finally {
-      setPending(false);
+      if (isCurrent()) setPending(false);
     }
   }
 

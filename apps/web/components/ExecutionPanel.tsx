@@ -1,122 +1,101 @@
 "use client";
 
 import { Play } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { useI18n } from "@/components/providers/i18n-provider";
 import { Button, EmptyState, ErrorState, Status } from "@/components/ui";
-import { ApiError, api, apiBlob, encodePathSegment } from "@/lib/api";
+import { ApiError, api } from "@/lib/api";
 import type { Execution } from "@/lib/contracts";
+
+import { ExecutionImages } from "./execution-images";
+
+export { ExecutionImages } from "./execution-images";
 
 const errorKey = (error: unknown) =>
   error instanceof ApiError ? error.messageKey : "errors.generic.request";
 
-export function ExecutionImages({
+export function ExecutionPanel({
   projectId,
-  images,
+  onLoaded,
 }: {
   projectId: number;
-  images: string[];
+  onLoaded?: (sourceProjectId: number, rows: Execution[]) => void;
 }) {
-  const [sources, setSources] = useState<Array<{ name: string; url: string }>>([]);
-
-  useEffect(() => {
-    let current = true;
-    const urls = new Set<string>();
-    const revoke = (url: string) => {
-      URL.revokeObjectURL(url);
-      urls.delete(url);
-    };
-    const revokeAll = () => {
-      [...urls].forEach(revoke);
-    };
-    setSources([]);
-    Promise.all(
-      images.map(async (name) => {
-        const blob = await apiBlob(
-          `/projects/${projectId}/outputs/${encodePathSegment(name)}`,
-        );
-        const url = URL.createObjectURL(blob);
-        urls.add(url);
-        if (!current) {
-          revoke(url);
-          return null;
-        }
-        return { name, url };
-      }),
-    )
-      .then((next) => {
-        if (current) {
-          setSources(
-            next.filter(
-              (item): item is { name: string; url: string } => item !== null,
-            ),
-          );
-        }
-      })
-      .catch(() => {
-        revokeAll();
-        if (current) setSources([]);
-      });
-    return () => {
-      current = false;
-      revokeAll();
-    };
-  }, [images, projectId]);
-
-  if (!sources.length) return null;
-  return (
-    <div className="execution-images">
-      {sources.map(({ name, url }) => (
-        // The blob URL is created from an authenticated backend response.
-        // eslint-disable-next-line @next/next/no-img-element
-        <img key={name} src={url} alt={name} />
-      ))}
-    </div>
-  );
-}
-
-export function ExecutionPanel({ projectId }: { projectId: number }) {
   const { formatDate, formatNumber, t } = useI18n();
   const [rows, setRows] = useState<Execution[] | null>(null);
   const [code, setCode] = useState("print('hello')");
   const [timeout, setTimeoutValue] = useState(30);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const rowsRef = useRef<Execution[] | null>(null);
+  const activeProjectId = useRef(projectId);
+  const mutationVersion = useRef(0);
+
+  if (activeProjectId.current !== projectId) {
+    activeProjectId.current = projectId;
+    mutationVersion.current += 1;
+  }
+
+  useLayoutEffect(() => {
+    rowsRef.current = null;
+    setRows(null);
+    setCode("print('hello')");
+    setTimeoutValue(30);
+    setPending(false);
+    setError(null);
+  }, [projectId]);
 
   useEffect(() => {
     let current = true;
+    rowsRef.current = null;
     setRows(null);
     setError(null);
+    onLoaded?.(projectId, []);
     api<Execution[]>(`/projects/${projectId}/executions`)
       .then((next) => {
-        if (current) setRows(next);
+        if (!current) return;
+        rowsRef.current = next;
+        setRows(next);
+        onLoaded?.(projectId, next);
       })
       .catch((reason) => {
-        if (current) setError(errorKey(reason));
+        if (!current) return;
+        setError(errorKey(reason));
+        onLoaded?.(projectId, []);
       });
     return () => {
       current = false;
     };
-  }, [projectId]);
+  }, [onLoaded, projectId]);
 
   async function run() {
     if (!code.trim() || pending) return;
+    const sourceProjectId = projectId;
+    const version = ++mutationVersion.current;
+    const isCurrent = () =>
+      activeProjectId.current === sourceProjectId &&
+      mutationVersion.current === version;
     setPending(true);
     setError(null);
     try {
       const created = await api<Execution>(
-        `/projects/${projectId}/executions`,
+        `/projects/${sourceProjectId}/executions`,
         {
           method: "POST",
           body: JSON.stringify({ code, timeout }),
         },
       );
-      setRows((current) => [created, ...(current ?? [])]);
+      if (!isCurrent()) return;
+      const nextRows = [created, ...(rowsRef.current ?? [])];
+      rowsRef.current = nextRows;
+      setRows(nextRows);
+      onLoaded?.(sourceProjectId, nextRows);
     } catch (reason) {
+      if (!isCurrent()) return;
       setError(errorKey(reason));
     } finally {
-      setPending(false);
+      if (isCurrent()) setPending(false);
     }
   }
 

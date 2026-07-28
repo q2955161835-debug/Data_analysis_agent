@@ -11,7 +11,13 @@ import type { Deliverable } from "@/lib/contracts";
 const errorKey = (error: unknown) =>
   error instanceof ApiError ? error.messageKey : "errors.generic.request";
 
-export function DeliverablesPanel({ projectId }: { projectId: number }) {
+export function DeliverablesPanel({
+  projectId,
+  onLoaded,
+}: {
+  projectId: number;
+  onLoaded?: (sourceProjectId: number, rows: Deliverable[]) => void;
+}) {
   const { formatDate, formatNumber, t } = useI18n();
   const [rows, setRows] = useState<Deliverable[] | null>(null);
   const [downloading, setDownloading] = useState<number | null>(null);
@@ -21,17 +27,22 @@ export function DeliverablesPanel({ projectId }: { projectId: number }) {
     let current = true;
     setRows(null);
     setError(null);
+    onLoaded?.(projectId, []);
     api<Deliverable[]>(`/projects/${projectId}/deliverables`)
       .then((next) => {
-        if (current) setRows(next);
+        if (!current) return;
+        setRows(next);
+        onLoaded?.(projectId, next);
       })
       .catch((reason) => {
-        if (current) setError(errorKey(reason));
+        if (!current) return;
+        setError(errorKey(reason));
+        onLoaded?.(projectId, []);
       });
     return () => {
       current = false;
     };
-  }, [projectId]);
+  }, [onLoaded, projectId]);
 
   async function download(row: Deliverable) {
     if (downloading !== null) return;

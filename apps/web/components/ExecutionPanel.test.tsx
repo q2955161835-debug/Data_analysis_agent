@@ -1,4 +1,4 @@
-import { screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -140,5 +140,46 @@ describe("ExecutionPanel", () => {
     await waitFor(() => {
       expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:5");
     });
+  });
+
+  it("keeps successful images when a sibling request fails and later revokes the URL", async () => {
+    let resolveSlow!: (response: Response) => void;
+    let resolveFailure!: (response: Response) => void;
+    vi.mocked(fetch).mockImplementation((input: string | URL | Request) => {
+      const url = String(input);
+      return new Promise<Response>((resolve) => {
+        if (url.endsWith("/slow.png")) resolveSlow = resolve;
+        else resolveFailure = resolve;
+      });
+    });
+    const { unmount } = renderWithProviders(
+      <ExecutionImages
+        projectId={7}
+        images={["slow.png", "missing.png"]}
+      />,
+    );
+    await waitFor(() => expect(vi.mocked(fetch)).toHaveBeenCalledTimes(2));
+
+    await act(async () => {
+      resolveFailure(
+        new Response(JSON.stringify({ detail: "文件不存在" }), {
+          status: 404,
+          headers: { "Content-Type": "application/json" },
+        }),
+      );
+      await Promise.resolve();
+    });
+    await act(async () => {
+      resolveSlow(new Response("success"));
+    });
+
+    expect(
+      await screen.findByRole("img", { name: "slow.png" }),
+    ).toHaveAttribute("src", "blob:7");
+    expect(screen.queryByRole("img", { name: "missing.png" })).toBeNull();
+    expect(URL.revokeObjectURL).not.toHaveBeenCalledWith("blob:7");
+
+    unmount();
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:7");
   });
 });
