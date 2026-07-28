@@ -1,21 +1,16 @@
 "use client";
 
 import { AlertTriangle, Send } from "lucide-react";
-import { useState, type FormEvent, type KeyboardEvent } from "react";
+import type { FormEvent, KeyboardEvent } from "react";
 
 import { useI18n } from "@/components/providers/i18n-provider";
 import { Button, EmptyState } from "@/components/ui";
-import { ApiError, api } from "@/lib/api";
-import type {
-  ChatResponse,
-  Conversation,
-  ConversationMode,
-  Message,
-} from "@/lib/contracts";
+import type { Conversation, Message } from "@/lib/contracts";
 
 import { MessageDocument } from "./message-document";
 import { ModeBadge } from "./mode-badge";
 import { ModeDialog } from "./mode-dialog";
+import { useChatSession } from "./use-chat-session";
 
 type ChatPanelProps = {
   conversation: Conversation;
@@ -35,46 +30,17 @@ export function ChatPanel({
   onFork,
 }: ChatPanelProps) {
   const { t } = useI18n();
-  const [content, setContent] = useState("");
-  const [pending, setPending] = useState(false);
-  const [forkMessage, setForkMessage] = useState<Message | null>(null);
-  const [forkPending, setForkPending] = useState(false);
-  const [error, setError] = useState<ApiError | null>(null);
-
-  async function sendMessage() {
-    const trimmed = content.trim();
-    if (!trimmed || pending) return;
-    setPending(true);
-    setError(null);
-    try {
-      const response = await api<ChatResponse>(
-        `/conversations/${conversation.id}/messages`,
-        {
-          method: "POST",
-          body: JSON.stringify({ content: trimmed }),
-        },
-      );
-      onMessagesChange([
-        ...messages,
-        response.user_message,
-        response.assistant_message,
-      ]);
-      onConversationChange(response.conversation);
-      setContent("");
-    } catch (caught) {
-      setError(
-        caught instanceof ApiError
-          ? caught
-          : new ApiError(0, "errors.generic.request"),
-      );
-    } finally {
-      setPending(false);
-    }
-  }
+  const session = useChatSession({
+    conversation,
+    messages,
+    onConversationChange,
+    onMessagesChange,
+    onFork,
+  });
 
   function submit(event: FormEvent) {
     event.preventDefault();
-    void sendMessage();
+    void session.sendMessage();
   }
 
   function onComposerKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
@@ -84,35 +50,7 @@ export function ChatPanel({
       !event.nativeEvent.isComposing
     ) {
       event.preventDefault();
-      void sendMessage();
-    }
-  }
-
-  async function createFork(mode: ConversationMode) {
-    if (!forkMessage) return;
-    setForkPending(true);
-    setError(null);
-    try {
-      const child = await api<Conversation>(
-        `/conversations/${conversation.id}/fork`,
-        {
-          method: "POST",
-          body: JSON.stringify({
-            message_id: forkMessage.id,
-            mode,
-          }),
-        },
-      );
-      setForkMessage(null);
-      onFork(child);
-    } catch (caught) {
-      setError(
-        caught instanceof ApiError
-          ? caught
-          : new ApiError(0, "errors.generic.request"),
-      );
-    } finally {
-      setForkPending(false);
+      void session.sendMessage();
     }
   }
 
@@ -134,17 +72,17 @@ export function ChatPanel({
           </div>
         </div>
       ) : null}
-      {error ? (
+      {session.error ? (
         <div className="chat-request-error" role="alert">
           <strong>
-            {error.status === 402
+            {session.error.status === 402
               ? t("chat.quotaTitle")
               : t("chat.error")}
           </strong>
           <p>
-            {error.status === 402
+            {session.error.status === 402
               ? t("chat.quotaDescription")
-              : t(error.messageKey)}
+              : t(session.error.messageKey)}
           </p>
         </div>
       ) : null}
@@ -156,7 +94,7 @@ export function ChatPanel({
             <MessageDocument
               key={message.id}
               message={message}
-              onFork={setForkMessage}
+              onFork={session.setForkMessage}
             />
           ))
         ) : (
@@ -170,31 +108,32 @@ export function ChatPanel({
         <label>
           <span>{t("chat.message")}</span>
           <textarea
-            value={content}
+            value={session.content}
             rows={3}
             maxLength={8000}
             placeholder={t("chat.placeholder")}
-            disabled={pending || loading}
-            onChange={(event) => setContent(event.target.value)}
+            disabled={session.pending || loading}
+            onChange={(event) => session.setContent(event.target.value)}
             onKeyDown={onComposerKeyDown}
           />
         </label>
         <Button
           type="submit"
-          pending={pending}
-          disabled={loading || !content.trim()}
+          pending={session.pending}
+          disabled={loading || !session.content.trim()}
           icon={<Send size={16} aria-hidden />}
         >
-          {pending ? t("chat.sending") : t("chat.send")}
+          {session.pending ? t("chat.sending") : t("chat.send")}
         </Button>
       </form>
       <ModeDialog
-        open={forkMessage !== null}
+        open={session.forkMessage !== null}
         title={t("fork.title")}
         description={t("fork.description")}
-        pending={forkPending}
-        onChoose={(mode) => void createFork(mode)}
-        onClose={() => setForkMessage(null)}
+        pending={session.forkPending}
+        pendingLabel={t("fork.pending")}
+        onChoose={(mode) => void session.createFork(mode)}
+        onClose={() => session.setForkMessage(null)}
       />
     </section>
   );

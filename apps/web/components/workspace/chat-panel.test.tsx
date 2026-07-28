@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -25,6 +25,12 @@ const ASSISTANT_MESSAGE: Message = {
   content: "What outcome do you need?",
   meta: "{}",
   created_at: "2026-07-28T10:00:00Z",
+};
+
+const CONVERSATION_B: Conversation = {
+  ...CONVERSATION,
+  id: 4,
+  title: "Validation",
 };
 
 function jsonResponse(body: unknown, status = 200) {
@@ -54,6 +60,35 @@ function ChatHarness({
       onMessagesChange={setMessages}
       onFork={onFork}
     />
+  );
+}
+
+function SwitchingChatHarness({
+  onMessagesChange = () => {},
+  onConversationChange = () => {},
+  onFork = () => {},
+  messagesA = [],
+}: {
+  onMessagesChange?: (messages: Message[]) => void;
+  onConversationChange?: (conversation: Conversation) => void;
+  onFork?: (conversation: Conversation) => void;
+  messagesA?: Message[];
+}) {
+  const [conversation, setConversation] = useState(CONVERSATION);
+  return (
+    <>
+      <button type="button" onClick={() => setConversation(CONVERSATION_B)}>
+        Switch to B
+      </button>
+      <ChatPanel
+        conversation={conversation}
+        messages={conversation.id === CONVERSATION.id ? messagesA : []}
+        loading={false}
+        onConversationChange={onConversationChange}
+        onMessagesChange={onMessagesChange}
+        onFork={onFork}
+      />
+    </>
   );
 }
 
@@ -168,5 +203,167 @@ describe("ChatPanel", () => {
       message_id: 22,
       mode: "pro",
     });
+  });
+
+  it("does not apply conversation A send success after switching to B", async () => {
+    let resolveFetch!: (response: Response) => void;
+    const fetchMock = vi.fn().mockReturnValue(
+      new Promise<Response>((resolve) => {
+        resolveFetch = resolve;
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const onMessagesChange = vi.fn();
+    const onConversationChange = vi.fn();
+    const user = userEvent.setup();
+    renderWithProviders(
+      <SwitchingChatHarness
+        onMessagesChange={onMessagesChange}
+        onConversationChange={onConversationChange}
+      />,
+    );
+
+    await user.type(
+      await screen.findByRole("textbox", { name: "消息" }),
+      "Analyze A{Enter}",
+    );
+    await user.click(screen.getByRole("button", { name: "Switch to B" }));
+    expect(screen.getByText("Validation")).toBeVisible();
+    expect(screen.getByRole("textbox", { name: "消息" })).toHaveValue("");
+
+    await act(async () => {
+      resolveFetch(
+        jsonResponse({
+          user_message: {
+            id: 30,
+            role: "user",
+            content: "Analyze A",
+            meta: "{}",
+            created_at: "2026-07-28T10:01:00Z",
+          },
+          assistant_message: {
+            id: 31,
+            role: "assistant",
+            content: "Stale A result",
+            meta: "{}",
+            created_at: "2026-07-28T10:01:01Z",
+          },
+          conversation: { ...CONVERSATION, state: "clarify" },
+        }),
+      );
+      await Promise.resolve();
+    });
+
+    expect(onMessagesChange).not.toHaveBeenCalled();
+    expect(onConversationChange).not.toHaveBeenCalled();
+    expect(screen.queryByText("Stale A result")).not.toBeInTheDocument();
+  });
+
+  it("does not show conversation A send failure after switching to B", async () => {
+    let resolveFetch!: (response: Response) => void;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockReturnValue(
+        new Promise<Response>((resolve) => {
+          resolveFetch = resolve;
+        }),
+      ),
+    );
+    const user = userEvent.setup();
+    renderWithProviders(<SwitchingChatHarness />);
+
+    await user.type(
+      await screen.findByRole("textbox", { name: "消息" }),
+      "Continue A{Enter}",
+    );
+    await user.click(screen.getByRole("button", { name: "Switch to B" }));
+
+    await act(async () => {
+      resolveFetch(jsonResponse({ detail: "本月配额不足" }, 402));
+      await Promise.resolve();
+    });
+
+    expect(screen.getByText("Validation")).toBeVisible();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "消息" })).toHaveValue("");
+  });
+
+  it("clears A messages, draft, and error as soon as B becomes current", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        jsonResponse({ detail: "本月配额不足" }, 402),
+      ),
+    );
+    const user = userEvent.setup();
+    renderWithProviders(
+      <SwitchingChatHarness messagesA={[ASSISTANT_MESSAGE]} />,
+    );
+
+    const composer = await screen.findByRole("textbox", { name: "消息" });
+    await user.type(composer, "A draft{Enter}");
+    expect(await screen.findByRole("alert")).toBeVisible();
+    expect(screen.getByText("What outcome do you need?")).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: "Switch to B" }));
+
+    expect(screen.getByText("Validation")).toBeVisible();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.queryByText("What outcome do you need?")).not.toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "消息" })).toHaveValue("");
+  });
+
+  it("announces fork pending and ignores its completion after switching to B", async () => {
+    let resolveFetch!: (response: Response) => void;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockReturnValue(
+        new Promise<Response>((resolve) => {
+          resolveFetch = resolve;
+        }),
+      ),
+    );
+    const onFork = vi.fn();
+    const user = userEvent.setup();
+    renderWithProviders(
+      <SwitchingChatHarness
+        messagesA={[ASSISTANT_MESSAGE]}
+        onFork={onFork}
+      />,
+    );
+
+    await user.click(
+      await screen.findByRole("button", { name: "从这条消息创建分支" }),
+    );
+    const dialog = screen.getByRole("dialog", { name: "创建会话分支" });
+    await user.click(
+      within(dialog).getByRole("button", { name: /专业模式/ }),
+    );
+
+    expect(dialog).toHaveAttribute("aria-busy", "true");
+    expect(within(dialog).getByRole("status")).toHaveTextContent(
+      "正在创建分支…",
+    );
+
+    await user.click(screen.getByRole("button", { name: "Switch to B" }));
+    await act(async () => {
+      resolveFetch(
+        jsonResponse(
+          {
+            ...CONVERSATION,
+            id: 9,
+            mode: "pro",
+            parent_conversation_id: 3,
+            fork_message_id: 22,
+          },
+          201,
+        ),
+      );
+      await Promise.resolve();
+    });
+
+    expect(onFork).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.getByText("Validation")).toBeVisible();
   });
 });

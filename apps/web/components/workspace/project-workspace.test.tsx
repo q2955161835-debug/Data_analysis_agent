@@ -1,5 +1,6 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { renderWithProviders } from "@/tests/render-with-providers";
@@ -148,5 +149,139 @@ describe("ProjectWorkspace", () => {
       });
     });
     expect(await screen.findByText("暂无真实事件")).toBeVisible();
+  });
+
+  it("reselects a valid conversation for a new project and ignores the old create completion", async () => {
+    localStorage.setItem("language", "en");
+    let resolveCreate!: (response: Response) => void;
+    const projectEight = {
+      ...PROJECT,
+      id: 8,
+      name: "Project Eight",
+    };
+    const conversationEight = {
+      ...ROOT,
+      id: 2,
+      project_id: 8,
+      title: "Conversation Eight",
+    };
+    const lateProjectSevenConversation = {
+      ...ROOT,
+      id: 77,
+      title: "Late project 7 conversation",
+    };
+    const fetchMock = vi.fn().mockImplementation(
+      (input: string | URL | Request, init?: RequestInit) => {
+        const url = String(input);
+        if (url.endsWith("/api/me/usage")) return jsonResponse(USAGE);
+        if (url.endsWith("/api/me")) return jsonResponse(USER);
+        if (url.endsWith("/api/projects/7")) return jsonResponse(PROJECT);
+        if (url.endsWith("/api/projects/8")) return jsonResponse(projectEight);
+        if (
+          url.endsWith("/api/projects/7/conversations") &&
+          init?.method === "POST"
+        ) {
+          return new Promise<Response>((resolve) => {
+            resolveCreate = resolve;
+          });
+        }
+        if (url.endsWith("/api/projects/7/conversations")) {
+          return jsonResponse([ROOT]);
+        }
+        if (url.endsWith("/api/projects/8/conversations")) {
+          return jsonResponse([conversationEight]);
+        }
+        if (url.endsWith("/api/conversations/1/messages")) {
+          return jsonResponse([
+            {
+              id: 20,
+              role: "assistant",
+              content: "Project seven evidence",
+              meta: "{}",
+              created_at: "2026-07-28T10:00:00Z",
+            },
+          ]);
+        }
+        if (url.endsWith("/api/conversations/2/messages")) {
+          return jsonResponse([
+            {
+              id: 21,
+              role: "assistant",
+              content: "Project eight evidence",
+              meta: "{}",
+              created_at: "2026-07-28T11:00:00Z",
+            },
+          ]);
+        }
+        if (url.endsWith("/api/conversations/77/messages")) {
+          return jsonResponse([]);
+        }
+        throw new Error(`Unexpected URL: ${url}`);
+      },
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    function ProjectSwitcher() {
+      const [projectId, setProjectId] = useState(7);
+      return (
+        <>
+          <button type="button" onClick={() => setProjectId(8)}>
+            Open project eight
+          </button>
+          <ProjectWorkspace projectId={projectId} />
+        </>
+      );
+    }
+
+    const user = userEvent.setup();
+    renderWithProviders(<ProjectSwitcher />);
+    expect(
+      await screen.findByRole("heading", { name: "Customer pulse" }),
+    ).toBeVisible();
+    expect(
+      await within(
+        screen.getByRole("region", { name: "Analysis conversation" }),
+      ).findByText("Project seven evidence"),
+    ).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: "New conversation" }));
+    const dialog = screen.getByRole("dialog", {
+      name: "Choose conversation mode",
+    });
+    await user.click(
+      within(dialog).getByRole("button", { name: /Guided mode/ }),
+    );
+    expect(dialog).toHaveAttribute("aria-busy", "true");
+    expect(within(dialog).getByRole("status")).toHaveTextContent(
+      "Creating conversation…",
+    );
+
+    await user.click(
+      screen.getByRole("button", { name: "Open project eight" }),
+    );
+    expect(
+      await screen.findByRole("heading", { name: "Project Eight" }),
+    ).toBeVisible();
+    expect(screen.queryAllByText("Project seven evidence")).toHaveLength(0);
+
+    await act(async () => {
+      resolveCreate(jsonResponse(lateProjectSevenConversation, 201));
+      await Promise.resolve();
+    });
+
+    expect(
+      await within(
+        screen.getByRole("region", { name: "Analysis conversation" }),
+      ).findByText("Project eight evidence"),
+    ).toBeVisible();
+    expect(
+      within(
+        screen.getByRole("tree", { name: "Conversation branches" }),
+      ).getByRole("treeitem"),
+    ).toHaveAttribute("aria-selected", "true");
+    expect(
+      screen.queryByText("Late project 7 conversation"),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 });

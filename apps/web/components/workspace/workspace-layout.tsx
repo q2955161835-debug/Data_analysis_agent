@@ -27,6 +27,7 @@ type WorkspaceLayoutProps = {
   };
   selectedId: number | null;
   selectedConversation: Conversation | null;
+  messagesConversationId: number | null;
   messages: Message[];
   messagesLoading: boolean;
   messageError: string | null;
@@ -34,9 +35,15 @@ type WorkspaceLayoutProps = {
   modeOpen: boolean;
   createPending: boolean;
   onSelect: (id: number) => void;
-  onMessagesChange: (messages: Message[]) => void;
-  onConversationChange: (conversation: Conversation) => void;
-  onFork: (conversation: Conversation) => void;
+  onMessagesChange: (sourceConversationId: number, messages: Message[]) => void;
+  onConversationChange: (
+    sourceConversationId: number,
+    conversation: Conversation,
+  ) => void;
+  onFork: (
+    sourceConversationId: number,
+    conversation: Conversation,
+  ) => void;
   onOpenMode: () => void;
   onCloseMode: () => void;
   onCreate: (mode: ConversationMode) => void;
@@ -46,6 +53,7 @@ export function WorkspaceLayout({
   data,
   selectedId,
   selectedConversation,
+  messagesConversationId,
   messages,
   messagesLoading,
   messageError,
@@ -61,6 +69,13 @@ export function WorkspaceLayout({
   onCreate,
 }: WorkspaceLayoutProps) {
   const { t } = useI18n();
+  const ownsMessages =
+    selectedConversation !== null &&
+    selectedConversation.id === selectedId &&
+    messagesConversationId === selectedId;
+  const visibleMessages = ownsMessages ? messages : [];
+  const visibleMessagesLoading = ownsMessages ? messagesLoading : false;
+  const visibleMessageError = ownsMessages ? messageError : null;
   return (
     <div className="workspace-shell">
       <ProductHeader user={data.user} usage={data.usage} />
@@ -90,19 +105,28 @@ export function WorkspaceLayout({
           />
         </aside>
         <div className="workspace-canvas">
-          {messageError ? (
+          {visibleMessageError ? (
             <ErrorState
               title={t("workspace.messagesError")}
-              description={t(messageError)}
+              description={t(visibleMessageError)}
             />
           ) : selectedConversation ? (
             <ChatPanel
               conversation={selectedConversation}
-              messages={messages}
-              loading={messagesLoading}
-              onMessagesChange={onMessagesChange}
-              onConversationChange={onConversationChange}
-              onFork={onFork}
+              messages={visibleMessages}
+              loading={visibleMessagesLoading}
+              onMessagesChange={(nextMessages) =>
+                onMessagesChange(selectedConversation.id, nextMessages)
+              }
+              onConversationChange={(nextConversation) =>
+                onConversationChange(
+                  selectedConversation.id,
+                  nextConversation,
+                )
+              }
+              onFork={(childConversation) =>
+                onFork(selectedConversation.id, childConversation)
+              }
             />
           ) : (
             <EmptyState
@@ -112,7 +136,7 @@ export function WorkspaceLayout({
           )}
         </div>
         <aside className="workspace-right">
-          <DataPulse messages={messages} />
+          <DataPulse messages={visibleMessages} />
         </aside>
       </main>
       <ModeDialog
@@ -120,6 +144,7 @@ export function WorkspaceLayout({
         title={t("conversation.selectMode")}
         description={t("conversation.selectModeDescription")}
         pending={createPending}
+        pendingLabel={t("conversation.newPending")}
         onChoose={onCreate}
         onClose={onCloseMode}
       />

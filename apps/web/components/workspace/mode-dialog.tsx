@@ -12,6 +12,7 @@ export function ModeDialog({
   title,
   description,
   pending = false,
+  pendingLabel,
   onChoose,
   onClose,
 }: {
@@ -19,6 +20,7 @@ export function ModeDialog({
   title: string;
   description: string;
   pending?: boolean;
+  pendingLabel?: string;
   onChoose: (mode: ConversationMode) => void;
   onClose: () => void;
 }) {
@@ -51,6 +53,7 @@ export function ModeDialog({
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
+        aria-busy={pending || undefined}
       >
         <header>
           <div>
@@ -81,6 +84,11 @@ export function ModeDialog({
             onClick={() => onChoose("pro")}
           />
         </div>
+        {pending && pendingLabel ? (
+          <p className="mode-dialog__pending" role="status" aria-live="polite">
+            {pendingLabel}
+          </p>
+        ) : null}
       </section>
     </div>
   );
