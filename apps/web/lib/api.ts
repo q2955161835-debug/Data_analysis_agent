@@ -2,6 +2,9 @@ const BASE =
   process.env.NEXT_PUBLIC_API_BASE ?? "http://127.0.0.1:8000";
 
 export type FieldErrors = Record<string, string>;
+export type ApiErrorDetails = {
+  missingColumns?: string[];
+};
 
 export class ApiError extends Error {
   constructor(
@@ -9,6 +12,7 @@ export class ApiError extends Error {
     public messageKey: string,
     public fieldErrors: FieldErrors = {},
     public safeDetailZh?: string,
+    public details: ApiErrorDetails = {},
   ) {
     super(messageKey);
     this.name = "ApiError";
@@ -30,6 +34,9 @@ const KNOWN_DETAILS: Record<string, string> = {
   本月沙箱配额不足: "errors.quota.sandboxExceeded",
   非法文件名: "errors.files.invalidName",
   "文件超过 50MB 限制": "errors.files.tooLarge",
+  "仅支持 .xlsx 与 .csv 文件": "errors.analysis.unsupportedFile",
+  无法解析数据文件: "errors.analysis.parseFile",
+  "Excel 文件过大或结构过于复杂": "errors.analysis.xlsxComplex",
   "服务暂时不可用，请稍后重试": "errors.generic.unavailable",
   "服务器内部错误，请稍后重试": "errors.generic.server",
   文本包含无法处理的字符: "errors.validation.invalidCharacters",
@@ -104,6 +111,23 @@ export function normalizeApiError(body: unknown, status: number): ApiError {
   const detail = detailFrom(body);
   if (typeof detail === "string" && KNOWN_DETAILS[detail]) {
     return new ApiError(status, KNOWN_DETAILS[detail], {}, detail);
+  }
+  if (typeof detail === "string") {
+    const missingColumns = /^以下列在数据中不存在：(.+)$/u.exec(detail);
+    if (missingColumns) {
+      return new ApiError(
+        status,
+        "errors.analysis.missingColumns",
+        {},
+        detail,
+        {
+          missingColumns: missingColumns[1]
+            .split(/,\s*/u)
+            .map((column) => column.trim())
+            .filter(Boolean),
+        },
+      );
+    }
   }
   if (
     typeof detail === "string" &&

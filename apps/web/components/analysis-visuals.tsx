@@ -6,50 +6,29 @@ import { useEffect, useRef } from "react";
 import { useI18n } from "@/components/providers/i18n-provider";
 import { useTheme } from "@/components/providers/theme-provider";
 import type { SurveySummary } from "@/lib/contracts";
+import { chartThemeColors } from "@/lib/theme-tokens";
+import {
+  AnalysisChartDetails,
+  type AnalysisChartKind,
+} from "./analysis-chart-details";
+import {
+  analysisChartData,
+  type AnalysisChartData,
+} from "./analysis-chart-data";
 
 type ChartDefinition = {
-  key: string;
+  key: AnalysisChartKind;
   titleKey: string;
   option: echarts.EChartsOption | null;
 };
 
-const finite = (value: unknown): value is number =>
-  typeof value === "number" && Number.isFinite(value);
-
-function chartDefinitions(summary: SurveySummary | null): ChartDefinition[] {
-  const correlations = (summary?.correlations ?? []).filter(
-    (
-      row,
-    ): row is {
-      x: string;
-      y: string;
-      r: number;
-      p?: number | null;
-    } => typeof row.x === "string" && typeof row.y === "string" && finite(row.r),
-  );
-  const variables = Array.from(
-    new Set(correlations.flatMap((row) => [row.x, row.y])),
-  );
-  const coefficients = (summary?.regression?.coefs ?? []).filter(
-    (
-      row,
-    ): row is {
-      name: string;
-      coef: number;
-      se?: number | null;
-      t?: number | null;
-      p?: number | null;
-      vif?: number | null;
-    } => typeof row.name === "string" && finite(row.coef),
-  );
-  const alpha =
-    summary && finite(summary.alpha) ? (summary.alpha as number) : null;
+function chartDefinitions(data: AnalysisChartData): ChartDefinition[] {
   return [
     {
       key: "alpha",
       titleKey: "analysis.alpha",
       option:
-        alpha === null
+        data.alpha === null
           ? null
           : {
               series: [
@@ -58,7 +37,7 @@ function chartDefinitions(summary: SurveySummary | null): ChartDefinition[] {
                   min: 0,
                   max: 1,
                   detail: { formatter: "{value}" },
-                  data: [{ value: alpha }],
+                  data: [{ value: data.alpha }],
                 },
               ],
             },
@@ -66,15 +45,15 @@ function chartDefinitions(summary: SurveySummary | null): ChartDefinition[] {
     {
       key: "relations",
       titleKey: "analysis.relations",
-      option: correlations.length
+      option: data.correlations.length
         ? {
             tooltip: {},
             series: [
               {
                 type: "graph",
                 layout: "circular",
-                data: variables.map((name) => ({ name })),
-                links: correlations.map((row) => ({
+                data: data.variables.map((name) => ({ name })),
+                links: data.correlations.map((row) => ({
                   source: row.x,
                   target: row.y,
                   value: row.r,
@@ -88,18 +67,18 @@ function chartDefinitions(summary: SurveySummary | null): ChartDefinition[] {
     {
       key: "correlations",
       titleKey: "analysis.correlations",
-      option: correlations.length
+      option: data.correlations.length
         ? {
             tooltip: {},
-            xAxis: { type: "category", data: variables },
-            yAxis: { type: "category", data: variables },
+            xAxis: { type: "category", data: data.variables },
+            yAxis: { type: "category", data: data.variables },
             visualMap: { min: -1, max: 1, calculable: true, orient: "horizontal" },
             series: [
               {
                 type: "heatmap",
-                data: correlations.flatMap((row) => {
-                  const x = variables.indexOf(row.x);
-                  const y = variables.indexOf(row.y);
+                data: data.correlations.flatMap((row) => {
+                  const x = data.variables.indexOf(row.x);
+                  const y = data.variables.indexOf(row.y);
                   return [
                     [x, y, row.r],
                     [y, x, row.r],
@@ -113,18 +92,18 @@ function chartDefinitions(summary: SurveySummary | null): ChartDefinition[] {
     {
       key: "regression",
       titleKey: "analysis.regression",
-      option: coefficients.length
+      option: data.coefficients.length
         ? {
             tooltip: {},
             xAxis: { type: "value" },
             yAxis: {
               type: "category",
-              data: coefficients.map((row) => row.name),
+              data: data.coefficients.map((row) => row.name),
             },
             series: [
               {
                 type: "bar",
-                data: coefficients.map((row) => row.coef),
+                data: data.coefficients.map((row) => row.coef),
               },
             ],
           }
@@ -144,18 +123,12 @@ function RealChart({
   const { theme } = useTheme();
   useEffect(() => {
     if (!host.current) return;
-    const styles = getComputedStyle(document.documentElement);
-    const textColor =
-      styles.getPropertyValue("--text-secondary").trim() ||
-      (theme === "dark" ? "#a9bac8" : "#435768");
-    const accent =
-      styles.getPropertyValue("--accent-cyan").trim() ||
-      (theme === "dark" ? "#35d4c8" : "#0c9f98");
+    const colors = chartThemeColors(theme);
     const chart = echarts.init(host.current);
     chart.setOption({
       backgroundColor: "transparent",
-      color: [accent],
-      textStyle: { color: textColor },
+      color: [colors.accent],
+      textStyle: { color: colors.text },
       ...option,
     });
     const resize = () => chart.resize();
@@ -181,11 +154,12 @@ export function AnalysisVisuals({
   summary: SurveySummary | null;
 }) {
   const { t } = useI18n();
+  const data = analysisChartData(summary);
   return (
     <section className="analysis-visuals" aria-labelledby="analysis-visuals-title">
       <h3 id="analysis-visuals-title">{t("analysis.visuals")}</h3>
       <div className="analysis-chart-grid">
-        {chartDefinitions(summary).map((chart) => (
+        {chartDefinitions(data).map((chart) => (
           <article
             key={chart.key}
             className="analysis-chart"
@@ -194,7 +168,10 @@ export function AnalysisVisuals({
           >
             <h4>{t(chart.titleKey)}</h4>
             {chart.option ? (
-              <RealChart label={t(chart.titleKey)} option={chart.option} />
+              <>
+                <RealChart label={t(chart.titleKey)} option={chart.option} />
+                <AnalysisChartDetails data={data} kind={chart.key} />
+              </>
             ) : (
               <p>{t("analysis.chartEmpty")}</p>
             )}

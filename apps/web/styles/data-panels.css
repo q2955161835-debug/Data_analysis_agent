@@ -237,6 +237,44 @@
   height: 260px;
 }
 
+.analysis-chart-details {
+  margin-top: var(--space-2);
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+.analysis-chart-details summary {
+  width: fit-content;
+  color: var(--accent-cyan-text);
+  cursor: pointer;
+}
+
+.analysis-chart-details summary:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 3px;
+}
+
+.analysis-chart-details__datum:focus-visible {
+  border-radius: var(--radius-control);
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.analysis-chart-details p,
+.analysis-chart-details ul {
+  margin: var(--space-2) 0 0;
+}
+
+.analysis-chart-details ul {
+  display: grid;
+  gap: var(--space-1);
+  padding-left: 20px;
+}
+
+.analysis-chart-details__legend {
+  color: var(--text-muted);
+}
+
 .analysis-evidence ol {
   display: grid;
   gap: var(--space-4);

@@ -23,8 +23,18 @@ const splitValues = (value: string) =>
     .map((item) => item.trim())
     .filter(Boolean);
 
-const errorKey = (error: unknown) =>
-  error instanceof ApiError ? error.messageKey : "errors.generic.request";
+type AnalysisFailure = {
+  messageKey: string;
+  missingColumns: string[];
+};
+
+const analysisFailure = (error: unknown): AnalysisFailure =>
+  error instanceof ApiError
+    ? {
+        messageKey: error.messageKey,
+        missingColumns: error.details.missingColumns ?? [],
+      }
+    : { messageKey: "errors.generic.request", missingColumns: [] };
 
 export function AnalysisPanel({ projectId }: { projectId: number }) {
   const { t } = useI18n();
@@ -40,7 +50,7 @@ export function AnalysisPanel({ projectId }: { projectId: number }) {
     value: SurveyAnalysisResponse;
   } | null>(null);
   const [pending, setPending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<AnalysisFailure | null>(null);
   const activeProjectId = useRef(projectId);
   const mutationVersion = useRef(0);
   const defaultTitle = useRef(t("analysis.defaultTitle"));
@@ -87,7 +97,7 @@ export function AnalysisPanel({ projectId }: { projectId: number }) {
         );
       })
       .catch((reason) => {
-        if (current) setError(errorKey(reason));
+        if (current) setError(analysisFailure(reason));
       });
     return () => {
       current = false;
@@ -121,7 +131,7 @@ export function AnalysisPanel({ projectId }: { projectId: number }) {
       setResponse({ inputs, value });
     } catch (reason) {
       if (!isCurrent()) return;
-      setError(errorKey(reason));
+      setError(analysisFailure(reason));
     } finally {
       if (isCurrent()) setPending(false);
     }
@@ -191,7 +201,15 @@ export function AnalysisPanel({ projectId }: { projectId: number }) {
       </div>
       {pending ? <p role="status">{t("analysis.pending")}</p> : null}
       {error ? (
-        <ErrorState title={t("analysis.error")} description={t(error)} />
+        <ErrorState
+          title={t("analysis.error")}
+          description={[
+            t(error.messageKey),
+            error.missingColumns.join(", "),
+          ]
+            .filter(Boolean)
+            .join(" ")}
+        />
       ) : null}
       {response ? (
         <>

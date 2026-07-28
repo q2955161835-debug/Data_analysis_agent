@@ -48,6 +48,14 @@ export const zhCN = {
   "errors.quota.sandboxExceeded": "本月沙箱配额不足。",
   "errors.files.invalidName": "文件名不合法。",
   "errors.files.tooLarge": "文件超过 50MB 限制。",
+  "errors.analysis.unsupportedFile":
+    "仅支持 .xlsx 与 .csv 文件，请转换文件后重试。",
+  "errors.analysis.parseFile":
+    "无法解析数据文件，请检查文件是否损坏及编码是否受支持。",
+  "errors.analysis.xlsxComplex":
+    "Excel 文件过大或结构过于复杂，请精简工作表后重试。",
+  "errors.analysis.missingColumns":
+    "以下列不在数据文件中，请检查列名：",
   "errors.validation.summary": "请检查输入内容。",
   "errors.validation.required": "此项为必填项。",
   "errors.validation.email": "请输入有效邮箱地址。",
@@ -110,6 +118,14 @@ export const en: Record<MessageKey, string> = {
   "errors.quota.sandboxExceeded": "Monthly sandbox quota exceeded.",
   "errors.files.invalidName": "The filename is invalid.",
   "errors.files.tooLarge": "The file exceeds the 50 MB limit.",
+  "errors.analysis.unsupportedFile":
+    "Only .xlsx and .csv files are supported. Convert the file and try again.",
+  "errors.analysis.parseFile":
+    "The data file could not be parsed. Check that it is not corrupted and uses a supported encoding.",
+  "errors.analysis.xlsxComplex":
+    "The Excel file is too large or complex. Reduce the workbook and try again.",
+  "errors.analysis.missingColumns":
+    "These columns are missing from the data file. Check the column names:",
   "errors.validation.summary": "Check the information you entered.",
   "errors.validation.required": "This field is required.",
   "errors.validation.email": "Enter a valid email address.",

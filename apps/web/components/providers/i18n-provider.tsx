@@ -10,6 +10,7 @@ import {
 } from "react";
 
 import { en, zhCN, type MessageKey } from "@/lib/i18n/dictionaries";
+import { safeStorageGet, safeStorageSet } from "@/lib/safe-storage";
 
 export type Language = "zh-CN" | "en";
 
@@ -26,7 +27,7 @@ type I18nContextValue = {
 const I18nContext = createContext<I18nContextValue | null>(null);
 
 function preferredLanguage(): Language {
-  const saved = localStorage.getItem("language");
+  const saved = safeStorageGet("language");
   if (saved === "zh-CN" || saved === "en") return saved;
   const prepared = document.documentElement.dataset.language;
   if (prepared === "zh-CN" || prepared === "en") return prepared;
@@ -87,7 +88,7 @@ export function I18nProvider({ children }: { children: ReactNode }) {
 function applyLanguage(language: Language): void {
   document.documentElement.lang = language;
   document.documentElement.dataset.language = language;
-  localStorage.setItem("language", language);
+  safeStorageSet("language", language);
 }
 
 function formatFileSize(bytes: number, locale: string): string {

@@ -226,6 +226,63 @@ describe("AnalysisPanel", () => {
           (option as { textStyle?: { color?: string } }).textStyle?.color,
       ),
     ).toBe(true);
+
+    const detailSummaries = screen.getAllByText("Data details", {
+      selector: "summary",
+    });
+    expect(detailSummaries).toHaveLength(4);
+    detailSummaries[0].focus();
+    await user.keyboard("{Enter}");
+    expect(detailSummaries[0]).toHaveFocus();
+    expect(detailSummaries[0].closest("details")).toHaveAttribute("open");
+    await user.tab();
+    expect(
+      screen.getByLabelText("Reliability: α 0.84 · scale 0–1"),
+    ).toHaveFocus();
+
+    const reliability = screen
+      .getByRole("heading", { name: "Reliability" })
+      .closest("article");
+    expect(reliability).toHaveTextContent("0.84");
+    expect(reliability).toHaveTextContent("0–1");
+
+    const relations = screen
+      .getByRole("heading", { name: "Variable relationships" })
+      .closest("article");
+    expect(relations).toHaveTextContent("age → score");
+    expect(relations).toHaveTextContent("r 0.42");
+    expect(relations).toHaveTextContent("p 0.01");
+
+    const correlations = screen
+      .getByRole("heading", { name: "Correlation matrix" })
+      .closest("article");
+    expect(correlations).toHaveTextContent("age × score");
+    expect(correlations).toHaveTextContent("r 0.42");
+    await user.click(detailSummaries[2]);
+    detailSummaries[2].focus();
+    await user.tab();
+    expect(
+      screen.getByLabelText(
+        "Correlation matrix: age × score · r 0.42 · p 0.01",
+      ),
+    ).toHaveFocus();
+
+    const regression = screen
+      .getByRole("heading", { name: "Regression coefficients" })
+      .closest("article");
+    expect(regression).toHaveTextContent("R² 0.3");
+    expect(regression).toHaveTextContent("age");
+    expect(regression).toHaveTextContent("coefficient 1.2");
+    expect(regression).toHaveTextContent("p 0.01");
+    await user.click(detailSummaries[3]);
+    detailSummaries[3].focus();
+    await user.tab();
+    await user.tab();
+    expect(
+      screen.getByLabelText(
+        "Regression coefficients: age · coefficient 1.2 · p 0.01",
+      ),
+    ).toHaveFocus();
   });
 
   it("shows a localized error state when the survey request fails", async () => {
@@ -259,6 +316,39 @@ describe("AnalysisPanel", () => {
     expect(screen.getByTestId("analysis-panel")).toHaveAttribute(
       "data-analysis-state",
       "error",
+    );
+  });
+
+  it("shows safe dynamic missing-column details with actionable copy", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation(
+        (input: string | URL | Request, init?: RequestInit) => {
+          const url = String(input);
+          if (url.endsWith("/api/projects/7/files")) {
+            return Promise.resolve(
+              jsonResponse([{ filename: "survey.csv", size: 200 }]),
+            );
+          }
+          if (init?.method === "POST") {
+            return Promise.resolve(
+              jsonResponse(
+                { detail: "以下列在数据中不存在：satisfaction, region" },
+                422,
+              ),
+            );
+          }
+          throw new Error(`Unexpected URL: ${url}`);
+        },
+      ),
+    );
+    const user = userEvent.setup();
+    renderWithProviders(<AnalysisPanel projectId={7} />);
+    await screen.findByRole("option", { name: "survey.csv" });
+    await user.click(screen.getByRole("button", { name: "Run analysis" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "These columns are missing from the data file. Check the column names: satisfaction, region",
     );
   });
 });

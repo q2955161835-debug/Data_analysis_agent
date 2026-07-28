@@ -15,6 +15,8 @@
   --accent-primary: #4388f5;
   --accent-primary-strong: #236fd9;
   --accent-cyan: #35d4c8;
+  --chart-text: var(--text-secondary);
+  --chart-accent: var(--accent-cyan);
   --accent-cyan-text: #65eee1;
   --accent-purple: #8d62f4;
   --accent-purple-text: #bd9cff;
@@ -55,6 +57,8 @@
   --accent-primary: #196fd1;
   --accent-primary-strong: #0c58ae;
   --accent-cyan: #0c9f98;
+  --chart-text: var(--text-secondary);
+  --chart-accent: var(--accent-cyan);
   --accent-cyan-text: #087c76;
   --accent-purple: #6c46d5;
   --accent-purple-text: #5935bd;

@@ -96,6 +96,24 @@ describe("ThemeProvider", () => {
 
     expect(screen.getByLabelText("draft")).toHaveValue("unfinished");
   });
+
+  it("initializes with the safe dark fallback when storage access throws", async () => {
+    vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+      throw new DOMException("blocked", "SecurityError");
+    });
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("blocked", "SecurityError");
+    });
+
+    render(
+      <ThemeProvider>
+        <ThemeHarness />
+      </ThemeProvider>,
+    );
+
+    expect(await screen.findByLabelText("theme")).toHaveTextContent("dark");
+    expect(document.documentElement.dataset.theme).toBe("dark");
+  });
 });
 
 describe("I18nProvider", () => {
@@ -168,5 +186,25 @@ describe("I18nProvider", () => {
     expect(screen.getByLabelText("sign-in")).toHaveTextContent("登录");
     expect(document.documentElement.lang).toBe("zh-CN");
     expect(localStorage.getItem("language")).toBe("zh-CN");
+  });
+
+  it("initializes from the browser language when storage access throws", async () => {
+    vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+      throw new DOMException("blocked", "SecurityError");
+    });
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("blocked", "SecurityError");
+    });
+    vi.spyOn(window.navigator, "language", "get").mockReturnValue("en-US");
+
+    render(
+      <I18nProvider>
+        <LanguageHarness />
+      </I18nProvider>,
+    );
+
+    expect(await screen.findByLabelText("language")).toHaveTextContent("en");
+    expect(screen.getByLabelText("sign-in")).toHaveTextContent("Sign in");
+    expect(document.documentElement.lang).toBe("en");
   });
 });

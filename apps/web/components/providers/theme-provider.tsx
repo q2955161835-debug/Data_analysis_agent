@@ -9,6 +9,8 @@ import {
   type ReactNode,
 } from "react";
 
+import { safeStorageGet, safeStorageSet } from "@/lib/safe-storage";
+
 export type Theme = "dark" | "light";
 
 type ThemeContextValue = {
@@ -19,7 +21,7 @@ type ThemeContextValue = {
 const ThemeContext = createContext<ThemeContextValue | null>(null);
 
 function preferredTheme(): Theme {
-  const saved = localStorage.getItem("theme");
+  const saved = safeStorageGet("theme");
   if (saved === "dark" || saved === "light") return saved;
   const prepared = document.documentElement.dataset.theme;
   return prepared === "light" ? "light" : "dark";
@@ -57,9 +59,9 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
 }
 
 function applyTheme(theme: Theme): void {
-    document.documentElement.dataset.theme = theme;
-    document.documentElement.style.colorScheme = theme;
-    localStorage.setItem("theme", theme);
+  document.documentElement.dataset.theme = theme;
+  document.documentElement.style.colorScheme = theme;
+  safeStorageSet("theme", theme);
 }
 
 export function useTheme(): ThemeContextValue {

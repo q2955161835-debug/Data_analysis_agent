@@ -1,7 +1,7 @@
 "use client";
 
 import { Download } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { useI18n } from "@/components/providers/i18n-provider";
 import { Button, DataTable, ErrorState } from "@/components/ui";
@@ -11,6 +11,20 @@ import type { Deliverable } from "@/lib/contracts";
 const errorKey = (error: unknown) =>
   error instanceof ApiError ? error.messageKey : "errors.generic.request";
 
+type DeliverablesState = {
+  projectId: number;
+  rows: Deliverable[] | null;
+  downloading: number | null;
+  error: string | null;
+};
+
+const emptyState = (projectId: number): DeliverablesState => ({
+  projectId,
+  rows: null,
+  downloading: null,
+  error: null,
+});
+
 export function DeliverablesPanel({
   projectId,
   onLoaded,
@@ -19,40 +33,84 @@ export function DeliverablesPanel({
   onLoaded?: (sourceProjectId: number, rows: Deliverable[]) => void;
 }) {
   const { formatDate, formatNumber, t } = useI18n();
-  const [rows, setRows] = useState<Deliverable[] | null>(null);
-  const [downloading, setDownloading] = useState<number | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const activeProjectId = useRef(projectId);
+  const listVersion = useRef(0);
+  const downloadVersion = useRef(0);
+  const [state, setState] = useState<DeliverablesState>(() =>
+    emptyState(projectId),
+  );
+
+  if (activeProjectId.current !== projectId) {
+    activeProjectId.current = projectId;
+    listVersion.current += 1;
+    downloadVersion.current += 1;
+  }
+
+  const isVisibleState = state.projectId === projectId;
+  const rows = isVisibleState ? state.rows : null;
+  const downloading = isVisibleState ? state.downloading : null;
+  const error = isVisibleState ? state.error : null;
 
   useEffect(() => {
-    let current = true;
-    setRows(null);
-    setError(null);
+    const sourceProjectId = projectId;
+    const version = ++listVersion.current;
+    let cancelled = false;
+    setState(emptyState(sourceProjectId));
     onLoaded?.(projectId, []);
     api<Deliverable[]>(`/projects/${projectId}/deliverables`)
       .then((next) => {
-        if (!current) return;
-        setRows(next);
-        onLoaded?.(projectId, next);
+        if (
+          cancelled ||
+          activeProjectId.current !== sourceProjectId ||
+          listVersion.current !== version
+        ) {
+          return;
+        }
+        setState((current) =>
+          current.projectId === sourceProjectId
+            ? { ...current, rows: next, error: null }
+            : current,
+        );
+        onLoaded?.(sourceProjectId, next);
       })
       .catch((reason) => {
-        if (!current) return;
-        setError(errorKey(reason));
-        onLoaded?.(projectId, []);
+        if (
+          cancelled ||
+          activeProjectId.current !== sourceProjectId ||
+          listVersion.current !== version
+        ) {
+          return;
+        }
+        setState((current) =>
+          current.projectId === sourceProjectId
+            ? { ...current, rows: null, error: errorKey(reason) }
+            : current,
+        );
+        onLoaded?.(sourceProjectId, []);
       });
     return () => {
-      current = false;
+      cancelled = true;
     };
   }, [onLoaded, projectId]);
 
   async function download(row: Deliverable) {
-    if (downloading !== null) return;
-    setDownloading(row.id);
-    setError(null);
+    const sourceProjectId = projectId;
+    if (downloading !== null || state.projectId !== sourceProjectId) return;
+    const version = ++downloadVersion.current;
+    const isCurrent = () =>
+      activeProjectId.current === sourceProjectId &&
+      downloadVersion.current === version;
+    setState((current) =>
+      current.projectId === sourceProjectId
+        ? { ...current, downloading: row.id, error: null }
+        : current,
+    );
     let url: string | null = null;
     try {
       const blob = await apiBlob(
-        `/projects/${projectId}/deliverables/${row.id}/download`,
+        `/projects/${sourceProjectId}/deliverables/${row.id}/download`,
       );
+      if (!isCurrent()) return;
       url = URL.createObjectURL(blob);
       const anchor = document.createElement("a");
       anchor.href = url;
@@ -61,10 +119,21 @@ export function DeliverablesPanel({
       anchor.click();
       anchor.remove();
     } catch (reason) {
-      setError(errorKey(reason));
+      if (!isCurrent()) return;
+      setState((current) =>
+        current.projectId === sourceProjectId
+          ? { ...current, error: errorKey(reason) }
+          : current,
+      );
     } finally {
       if (url) URL.revokeObjectURL(url);
-      setDownloading(null);
+      if (isCurrent()) {
+        setState((current) =>
+          current.projectId === sourceProjectId
+            ? { ...current, downloading: null }
+            : current,
+        );
+      }
     }
   }
 

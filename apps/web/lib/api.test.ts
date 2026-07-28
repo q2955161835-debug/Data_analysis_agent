@@ -166,6 +166,65 @@ describe("normalizeApiError", () => {
       expect(en[key as keyof typeof en]).toBe(english);
     },
   );
+
+  it.each([
+    {
+      detail: "文件不存在",
+      key: "errors.resources.fileNotFound",
+      zh: "文件不存在。",
+      en: "The file does not exist.",
+    },
+    {
+      detail: "仅支持 .xlsx 与 .csv 文件",
+      key: "errors.analysis.unsupportedFile",
+      zh: "仅支持 .xlsx 与 .csv 文件，请转换文件后重试。",
+      en: "Only .xlsx and .csv files are supported. Convert the file and try again.",
+    },
+    {
+      detail: "无法解析数据文件",
+      key: "errors.analysis.parseFile",
+      zh: "无法解析数据文件，请检查文件是否损坏及编码是否受支持。",
+      en: "The data file could not be parsed. Check that it is not corrupted and uses a supported encoding.",
+    },
+    {
+      detail: "Excel 文件过大或结构过于复杂",
+      key: "errors.analysis.xlsxComplex",
+      zh: "Excel 文件过大或结构过于复杂，请精简工作表后重试。",
+      en: "The Excel file is too large or complex. Reduce the workbook and try again.",
+    },
+  ])(
+    "maps stable survey input detail '$detail' to actionable bilingual copy",
+    ({ detail, key, zh, en: english }) => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      const error = normalizeApiError({ detail }, 422);
+
+      expect(error).toMatchObject({ status: 422, messageKey: key });
+      expect(zhCN[key as keyof typeof zhCN]).toBe(zh);
+      expect(en[key as keyof typeof en]).toBe(english);
+    },
+  );
+
+  it("extracts dynamic missing survey columns into safe bilingual details", () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const detail = "以下列在数据中不存在：satisfaction, region";
+
+    const error = normalizeApiError({ detail }, 422);
+
+    expect(error).toMatchObject({
+      status: 422,
+      messageKey: "errors.analysis.missingColumns",
+      safeDetailZh: detail,
+      details: {
+        missingColumns: ["satisfaction", "region"],
+      },
+    });
+    expect(zhCN[error.messageKey as keyof typeof zhCN]).toBe(
+      "以下列不在数据文件中，请检查列名：",
+    );
+    expect(en[error.messageKey as keyof typeof en]).toBe(
+      "These columns are missing from the data file. Check the column names:",
+    );
+  });
 });
 
 describe("api", () => {
