@@ -1,8 +1,10 @@
 import io
+from pathlib import PurePosixPath
+from xml.etree import ElementTree
 from zipfile import ZIP_DEFLATED, ZipFile
 
 import pytest
-from openpyxl import Workbook
+from openpyxl import Workbook, load_workbook
 
 from tests.test_auth import auth_headers
 from tests.test_survey_chain_api import _create_project
@@ -24,6 +26,61 @@ def _append_zip_entry(source: bytes, name: str, payload: bytes) -> bytes:
     with ZipFile(buffer, mode="a", compression=ZIP_DEFLATED) as archive:
         archive.writestr(name, payload)
     return buffer.getvalue()
+
+
+def _worksheet_relationship_variant(
+    source: bytes,
+    *,
+    target: str,
+    target_mode: str | None = None,
+    move_part: bool = False,
+) -> bytes:
+    with ZipFile(io.BytesIO(source)) as archive:
+        members = {item.filename: archive.read(item) for item in archive.infolist()}
+
+    rels_name = "xl/_rels/workbook.xml.rels"
+    rels = ElementTree.fromstring(members[rels_name])
+    worksheet_rel = next(
+        rel
+        for rel in rels
+        if rel.attrib.get("Type", "").endswith("/worksheet")
+    )
+    old_target = worksheet_rel.attrib["Target"]
+    old_member = (
+        old_target.lstrip("/")
+        if old_target.startswith("/")
+        else str(PurePosixPath("xl") / old_target)
+    )
+    worksheet_rel.set("Target", target)
+    if target_mode is None:
+        worksheet_rel.attrib.pop("TargetMode", None)
+    else:
+        worksheet_rel.set("TargetMode", target_mode)
+    members[rels_name] = ElementTree.tostring(
+        rels,
+        encoding="utf-8",
+        xml_declaration=True,
+    )
+
+    if move_part:
+        new_member = str(PurePosixPath("xl") / target)
+        members[new_member] = members.pop(old_member)
+        content_types_name = "[Content_Types].xml"
+        content_types = ElementTree.fromstring(members[content_types_name])
+        for override in content_types:
+            if override.attrib.get("PartName") == f"/{old_member}":
+                override.set("PartName", f"/{new_member}")
+        members[content_types_name] = ElementTree.tostring(
+            content_types,
+            encoding="utf-8",
+            xml_declaration=True,
+        )
+
+    output = io.BytesIO()
+    with ZipFile(output, mode="w", compression=ZIP_DEFLATED) as archive:
+        for name, payload in members.items():
+            archive.writestr(name, payload)
+    return output.getvalue()
 
 
 def test_xlsx_preflight_enforces_zip_entry_count_boundary(monkeypatch):
@@ -113,6 +170,51 @@ def test_xlsx_preflight_enforces_total_materialized_cell_budget(monkeypatch):
     monkeypatch.setattr(chain_module, "_MAX_XLSX_CELLS", 3)
 
     with pytest.raises(SurveyInputError, match="Excel 文件过大或结构过于复杂"):
+        _preflight_xlsx(source)
+
+
+def test_xlsx_preflight_checks_nonstandard_relationship_worksheet_target(monkeypatch):
+    import app.engine.survey.chain as chain_module
+    from app.engine.survey.chain import SurveyInputError, _preflight_xlsx
+
+    source = _workbook_bytes(cells=[(11, 1)])
+    source = _worksheet_relationship_variant(
+        source,
+        target="custom/survey-data.xml",
+        move_part=True,
+    )
+    workbook = load_workbook(io.BytesIO(source), read_only=True)
+    try:
+        assert workbook.active.max_row == 11
+    finally:
+        workbook.close()
+    monkeypatch.setattr(chain_module, "_MAX_XLSX_ROWS", 10)
+
+    with pytest.raises(SurveyInputError, match="Excel 文件过大或结构过于复杂"):
+        _preflight_xlsx(source)
+
+
+@pytest.mark.parametrize(
+    ("target", "target_mode"),
+    [
+        ("custom/missing.xml", None),
+        ("../../outside.xml", None),
+        ("", None),
+        ("https://example.test/sheet.xml", "External"),
+    ],
+)
+def test_xlsx_preflight_rejects_invalid_worksheet_relationship_targets(
+    target, target_mode
+):
+    from app.engine.survey.chain import SurveyInputError, _preflight_xlsx
+
+    source = _worksheet_relationship_variant(
+        _workbook_bytes(),
+        target=target,
+        target_mode=target_mode,
+    )
+
+    with pytest.raises(SurveyInputError, match="无法解析数据文件"):
         _preflight_xlsx(source)
 
 

@@ -7,12 +7,12 @@
 import logging
 import math
 import os
-import re
 from io import BytesIO
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from threading import Lock
+from urllib.parse import unquote, urlsplit
 from uuid import uuid4
-from xml.etree.ElementTree import iterparse
+from xml.etree.ElementTree import fromstring, iterparse
 from zipfile import ZipFile
 
 import pandas as pd
@@ -50,7 +50,8 @@ _MAX_XLSX_COLUMNS = 1_000
 _MAX_XLSX_DIMENSION_CELLS = 2_000_000
 _MAX_XLSX_CELLS = 2_000_000
 _XLSX_LIMIT_MESSAGE = "Excel 文件过大或结构过于复杂"
-_XLSX_WORKSHEET_PATH = re.compile(r"xl/worksheets/sheet\d+\.xml")
+_XLSX_WORKBOOK_PART = "xl/workbook.xml"
+_XLSX_WORKBOOK_RELS_PART = "xl/_rels/workbook.xml.rels"
 
 _allocation_locks_guard = Lock()
 _allocation_locks: dict[tuple[int, str], Lock] = {}
@@ -117,18 +118,26 @@ def _cleanup_failed_delivery(
     final_path: Path,
 ) -> None:
     db.rollback()
+
+    try:
+        temp_path.unlink(missing_ok=True)
+    except OSError:
+        logger.exception("清理失败的问卷报告临时文件失败: %s", temp_path)
+
+    try:
+        final_path.unlink(missing_ok=True)
+    except OSError:
+        # 最终文件仍可能属于当前失败请求；只要无法确认它已经清理，就必须保留
+        # 数据库预约，阻止其他进程复用同一版本/文件名。
+        logger.exception("清理失败的问卷报告最终文件失败: %s", final_path)
+        return
+
     try:
         db.query(DeliverableVersion).filter_by(id=row.id).delete(synchronize_session=False)
         db.commit()
     except Exception:  # noqa: BLE001 - 清理失败也只能留在日志
         db.rollback()
         logger.exception("清理失败的问卷报告预约行失败: deliverable_id=%s", row.id)
-
-    for path in (temp_path, final_path):
-        try:
-            path.unlink(missing_ok=True)
-        except OSError:
-            logger.exception("清理失败的问卷报告文件失败: %s", path)
 
 
 def _check_xlsx_dimension(reference: str) -> None:
@@ -140,6 +149,86 @@ def _check_xlsx_dimension(reference: str) -> None:
         > _MAX_XLSX_DIMENSION_CELLS
     ):
         raise SurveyInputError(_XLSX_LIMIT_MESSAGE)
+
+
+def _normalize_xlsx_relationship_target(target: str) -> str:
+    if not target or "\\" in target:
+        raise ValueError("非法工作表关系目标")
+    parsed = urlsplit(target)
+    if parsed.scheme or parsed.netloc or parsed.query or parsed.fragment:
+        raise ValueError("外部或非法工作表关系目标")
+
+    parts = [] if parsed.path.startswith("/") else ["xl"]
+    for raw_part in parsed.path.split("/"):
+        if not raw_part:
+            continue
+        index = 0
+        while index < len(raw_part):
+            if raw_part[index] == "%":
+                if (
+                    index + 2 >= len(raw_part)
+                    or not all(char in "0123456789abcdefABCDEF" for char in raw_part[index + 1:index + 3])
+                ):
+                    raise ValueError("非法工作表关系目标编码")
+                index += 3
+            else:
+                index += 1
+        part = unquote(raw_part)
+        if "/" in part or "\\" in part or "\x00" in part:
+            raise ValueError("非法工作表关系目标分段")
+        if part == ".":
+            continue
+        if part == "..":
+            if not parts:
+                raise ValueError("工作表关系目标越出包根目录")
+            parts.pop()
+            continue
+        if not part:
+            raise ValueError("空工作表关系目标分段")
+        parts.append(part)
+
+    if not parts:
+        raise ValueError("空工作表关系目标")
+    return str(PurePosixPath(*parts))
+
+
+def _resolved_xlsx_worksheets(archive: ZipFile):
+    workbook = fromstring(archive.read(_XLSX_WORKBOOK_PART))
+    relationships_root = fromstring(archive.read(_XLSX_WORKBOOK_RELS_PART))
+
+    relationships: dict[str, object] = {}
+    for relationship in relationships_root.iter():
+        if relationship.tag.rsplit("}", 1)[-1] != "Relationship":
+            continue
+        relationship_id = relationship.get("Id")
+        if not relationship_id or relationship_id in relationships:
+            raise ValueError("工作簿关系 ID 非法")
+        relationships[relationship_id] = relationship
+
+    worksheet_parts = []
+    for sheet in workbook.iter():
+        if sheet.tag.rsplit("}", 1)[-1] != "sheet":
+            continue
+        relationship_id = next(
+            (
+                value
+                for name, value in sheet.attrib.items()
+                if name.rsplit("}", 1)[-1] == "id"
+            ),
+            None,
+        )
+        if not relationship_id or relationship_id not in relationships:
+            raise ValueError("工作表缺少有效关系")
+        relationship = relationships[relationship_id]
+        if not relationship.get("Type", "").endswith("/worksheet"):
+            continue
+        if relationship.get("TargetMode", "Internal").lower() != "internal":
+            raise ValueError("不支持外部工作表关系")
+        member_name = _normalize_xlsx_relationship_target(
+            relationship.get("Target", "")
+        )
+        worksheet_parts.append(archive.getinfo(member_name))
+    return worksheet_parts
 
 
 def _preflight_xlsx(source: bytes) -> None:
@@ -164,9 +253,7 @@ def _preflight_xlsx(source: bytes) -> None:
             ):
                 raise SurveyInputError(_XLSX_LIMIT_MESSAGE)
 
-            worksheets = [
-                item for item in entries if _XLSX_WORKSHEET_PATH.fullmatch(item.filename)
-            ]
+            worksheets = _resolved_xlsx_worksheets(archive)
             if len(worksheets) > _MAX_XLSX_WORKSHEETS:
                 raise SurveyInputError(_XLSX_LIMIT_MESSAGE)
 

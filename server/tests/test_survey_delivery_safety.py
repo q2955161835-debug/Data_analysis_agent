@@ -220,3 +220,119 @@ def test_partial_report_and_reserved_row_are_cleaned_on_storage_failure(
     ).json() == []
     assert observed_paths
     assert list(observed_paths[0].parent.iterdir()) == []
+
+
+def test_cleanup_keeps_version_reserved_until_old_final_path_is_removed(
+    tmp_path, monkeypatch
+):
+    engine = create_engine(f"sqlite:///{tmp_path / 'cleanup-order.sqlite3'}")
+    Base.metadata.create_all(engine)
+    LocalSession = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    with LocalSession() as db:
+        row = DeliverableVersion(
+            project_id=1,
+            kind="report_docx",
+            filename="问卷分析报告_v1.docx",
+            version=1,
+        )
+        db.add(row)
+        db.commit()
+        row_id = row.id
+
+    output_dir = tmp_path / "outputs"
+    output_dir.mkdir()
+    temp_path = output_dir / ".report.tmp.docx"
+    final_path = output_dir / "问卷分析报告_v1.docx"
+    temp_path.write_bytes(b"old-temp")
+    final_path.write_bytes(b"old-final")
+    original_unlink = Path.unlink
+    publish_outcome: list[str] = []
+
+    def _racing_unlink(path, missing_ok=False):
+        if path == final_path:
+            with LocalSession() as contender:
+                contender.add(
+                    DeliverableVersion(
+                        project_id=1,
+                        kind="report_docx",
+                        filename=final_path.name,
+                        version=1,
+                    )
+                )
+                try:
+                    contender.commit()
+                except IntegrityError:
+                    contender.rollback()
+                    publish_outcome.append("blocked")
+                else:
+                    final_path.write_bytes(b"newer-valid-report")
+                    publish_outcome.append("published")
+        return original_unlink(path, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", _racing_unlink)
+
+    from app.engine.survey.chain import _cleanup_failed_delivery
+
+    with LocalSession() as db:
+        _cleanup_failed_delivery(
+            db,
+            db.get(DeliverableVersion, row_id),
+            temp_path,
+            final_path,
+        )
+
+    assert publish_outcome == ["blocked"]
+    with LocalSession() as db:
+        assert db.query(DeliverableVersion).count() == 0
+    assert not temp_path.exists()
+    assert not final_path.exists()
+
+
+def test_cleanup_preserves_version_reservation_when_final_unlink_fails(
+    tmp_path, monkeypatch
+):
+    engine = create_engine(f"sqlite:///{tmp_path / 'cleanup-unlink-failure.sqlite3'}")
+    Base.metadata.create_all(engine)
+    LocalSession = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    with LocalSession() as db:
+        row = DeliverableVersion(
+            project_id=1,
+            kind="report_docx",
+            filename="问卷分析报告_v1.docx",
+            version=1,
+        )
+        db.add(row)
+        db.commit()
+        row_id = row.id
+
+    output_dir = tmp_path / "outputs"
+    output_dir.mkdir()
+    temp_path = output_dir / ".report.tmp.docx"
+    final_path = output_dir / "问卷分析报告_v1.docx"
+    temp_path.write_bytes(b"old-temp")
+    final_path.write_bytes(b"old-final")
+    original_unlink = Path.unlink
+
+    def _deny_final_unlink(path, missing_ok=False):
+        if path == final_path:
+            raise PermissionError("simulated locked final report")
+        return original_unlink(path, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", _deny_final_unlink)
+
+    from app.engine.survey.chain import _cleanup_failed_delivery
+
+    with LocalSession() as db:
+        _cleanup_failed_delivery(
+            db,
+            db.get(DeliverableVersion, row_id),
+            temp_path,
+            final_path,
+        )
+
+    with LocalSession() as db:
+        reserved = db.get(DeliverableVersion, row_id)
+        assert reserved is not None
+        assert reserved.version == 1
+    assert not temp_path.exists()
+    assert final_path.read_bytes() == b"old-final"
