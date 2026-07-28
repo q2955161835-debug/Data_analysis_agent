@@ -3,6 +3,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 
 from app.core.db import get_db
+from app.core.config import settings
 from app.core.security import decode_access_token
 from app.models.user import User
 
@@ -21,4 +22,11 @@ def get_current_user(
     user = db.get(User, user_id)
     if user is None:
         raise HTTPException(status_code=401, detail="用户不存在")
+    return user
+
+
+def get_admin_user(user: User = Depends(get_current_user)) -> User:
+    allowed = {e.strip().lower() for e in settings.admin_emails.split(",") if e.strip()}
+    if user.email.lower() not in allowed:
+        raise HTTPException(status_code=403, detail="需要管理员权限")
     return user

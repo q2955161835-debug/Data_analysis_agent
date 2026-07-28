@@ -15,5 +15,8 @@ class Settings(BaseSettings):
     platform_api_key: str = ""
     platform_api_base: str = ""
 
+    cors_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
+    admin_emails: str = ""
+
 
 settings = Settings()

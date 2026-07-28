@@ -78,6 +78,34 @@ class UserOut(BaseModel):
     plan_code: str
 
 
+class AdminEscalationOut(BaseModel):
+    id: int
+    project_id: int
+    project_name: str
+    user_id: int
+    mode: str
+    state: str
+    title: str
+    created_at: datetime
+
+
+class AuditLogOut(BaseModel):
+    id: int
+    user_id: int | None
+    action: str
+    # 数据库中保存的原始 JSON 字符串；前端只能将其作为纯文本显示或安全解析，禁止 HTML 注入。
+    detail: str
+    created_at: datetime
+
+
+class AdminUserOut(BaseModel):
+    id: int
+    email: str
+    display_name: str
+    plan_code: str
+    created_at: datetime
+
+
 class TokenOut(BaseModel):
     access_token: str
     token_type: str = "bearer"

@@ -8,8 +8,11 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.utils import is_body_allowed_for_status_code
+from fastapi.middleware.cors import CORSMiddleware
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.responses import Response
+
+from app.core.config import settings
 
 logger = logging.getLogger(__name__)
 
@@ -166,6 +169,14 @@ def create_app() -> FastAPI:
     # download_deliverable 等）直接返回 FileResponse 实例，不经过 default_response_
     # class，不受影响，也不需要受影响。
     application = FastAPI(title="DA Agent Server", default_response_class=SafeJSONResponse)
+    cors_origins = [origin.strip() for origin in settings.cors_origins.split(",") if origin.strip()]
+    application.add_middleware(
+        CORSMiddleware,
+        allow_origins=cors_origins,
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
 
     # FastAPI 内置的异常处理器（StarletteHTTPException/RequestValidationError）
     # 是硬编码用 starlette 的 JSONResponse 渲染的，不会读 default_response_class——
@@ -219,6 +230,7 @@ def create_app() -> FastAPI:
 
     from app.routers import (
         analyses,
+        admin,
         auth,
         conversations,
         deliverables,
@@ -238,6 +250,7 @@ def create_app() -> FastAPI:
     application.include_router(executions.router, prefix="/api")
     application.include_router(deliverables.router, prefix="/api")
     application.include_router(analyses.router, prefix="/api")
+    application.include_router(admin.router, prefix="/api")
     return application
 
 
