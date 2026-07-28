@@ -15,6 +15,18 @@ export { ExecutionImages } from "./execution-images";
 const errorKey = (error: unknown) =>
   error instanceof ApiError ? error.messageKey : "errors.generic.request";
 
+const mergeExecutions = (current: Execution[], loaded: Execution[]) => {
+  const ids = new Set(current.map((row) => row.id));
+  return [
+    ...current,
+    ...loaded.filter((row) => {
+      if (ids.has(row.id)) return false;
+      ids.add(row.id);
+      return true;
+    }),
+  ];
+};
+
 export function ExecutionPanel({
   projectId,
   onLoaded,
@@ -31,10 +43,12 @@ export function ExecutionPanel({
   const rowsRef = useRef<Execution[] | null>(null);
   const activeProjectId = useRef(projectId);
   const mutationVersion = useRef(0);
+  const listVersion = useRef(0);
 
   if (activeProjectId.current !== projectId) {
     activeProjectId.current = projectId;
     mutationVersion.current += 1;
+    listVersion.current += 1;
   }
 
   useLayoutEffect(() => {
@@ -48,21 +62,35 @@ export function ExecutionPanel({
 
   useEffect(() => {
     let current = true;
+    const sourceProjectId = projectId;
+    const loadVersion = listVersion.current;
     rowsRef.current = null;
     setRows(null);
     setError(null);
     onLoaded?.(projectId, []);
-    api<Execution[]>(`/projects/${projectId}/executions`)
+    api<Execution[]>(`/projects/${sourceProjectId}/executions`)
       .then((next) => {
-        if (!current) return;
-        rowsRef.current = next;
-        setRows(next);
-        onLoaded?.(projectId, next);
+        if (!current || activeProjectId.current !== sourceProjectId) {
+          return;
+        }
+        const merged =
+          listVersion.current === loadVersion
+            ? next
+            : mergeExecutions(rowsRef.current ?? [], next);
+        rowsRef.current = merged;
+        setRows(merged);
+        onLoaded?.(sourceProjectId, merged);
       })
       .catch((reason) => {
-        if (!current) return;
+        if (
+          !current ||
+          activeProjectId.current !== sourceProjectId ||
+          listVersion.current !== loadVersion
+        ) {
+          return;
+        }
         setError(errorKey(reason));
-        onLoaded?.(projectId, []);
+        onLoaded?.(sourceProjectId, []);
       });
     return () => {
       current = false;
@@ -87,9 +115,11 @@ export function ExecutionPanel({
         },
       );
       if (!isCurrent()) return;
+      listVersion.current += 1;
       const nextRows = [created, ...(rowsRef.current ?? [])];
       rowsRef.current = nextRows;
       setRows(nextRows);
+      setError(null);
       onLoaded?.(sourceProjectId, nextRows);
     } catch (reason) {
       if (!isCurrent()) return;

@@ -1,10 +1,13 @@
-import { act, screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useCallback, useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { Execution } from "@/lib/contracts";
 import { renderWithProviders } from "@/tests/render-with-providers";
 
 import { ExecutionImages, ExecutionPanel } from "./ExecutionPanel";
+import { DataPulse } from "./workspace/data-pulse";
 
 const malicious = '<img src=x onerror="window.pwned=true">';
 
@@ -13,6 +16,27 @@ function jsonResponse(body: unknown, status = 200) {
     status,
     headers: { "Content-Type": "application/json" },
   });
+}
+
+function ExecutionWithPulse({
+  onLoaded,
+}: {
+  onLoaded: (sourceProjectId: number, rows: Execution[]) => void;
+}) {
+  const [executions, setExecutions] = useState<Execution[]>([]);
+  const handleLoaded = useCallback(
+    (sourceProjectId: number, rows: Execution[]) => {
+      onLoaded(sourceProjectId, rows);
+      setExecutions(rows);
+    },
+    [onLoaded],
+  );
+  return (
+    <>
+      <ExecutionPanel projectId={7} onLoaded={handleLoaded} />
+      <DataPulse messages={[]} executions={executions} />
+    </>
+  );
 }
 
 beforeEach(() => {
@@ -92,6 +116,119 @@ describe("ExecutionPanel", () => {
       code: "print('new')",
       timeout: 12,
     });
+  });
+
+  it("keeps a fast POST result when the initial GET succeeds later", async () => {
+    let resolveGet!: (response: Response) => void;
+    let resolvePost!: (response: Response) => void;
+    const onLoaded = vi.fn();
+    const created = {
+      id: 2,
+      code: "fast POST result",
+      stdout: "created",
+      stderr: "",
+      images: [],
+      status: "ok",
+      duration_ms: 20,
+      created_at: "2026-07-29T01:00:00Z",
+    };
+    const initial = {
+      ...created,
+      id: 1,
+      code: "slow GET history",
+      stdout: "history",
+      duration_ms: 10,
+      created_at: "2026-07-29T00:00:00Z",
+    };
+    vi.mocked(fetch).mockImplementation(
+      (_input: string | URL | Request, init?: RequestInit) =>
+        new Promise<Response>((resolve) => {
+          if (init?.method === "POST") resolvePost = resolve;
+          else resolveGet = resolve;
+        }),
+    );
+    const user = userEvent.setup();
+
+    renderWithProviders(<ExecutionWithPulse onLoaded={onLoaded} />);
+    await waitFor(() => expect(vi.mocked(fetch)).toHaveBeenCalledTimes(1));
+    await user.click(screen.getByRole("button", { name: "Run code" }));
+    await act(async () => {
+      resolvePost(jsonResponse(created, 201));
+    });
+
+    expect(
+      await screen.findByText("fast POST result", { selector: "code" }),
+    ).toBeVisible();
+    expect(onLoaded).toHaveBeenLastCalledWith(7, [created]);
+    const pulse = screen.getByRole("region", { name: "Data Pulse" });
+    expect(within(pulse).getByText(/ok · 20 ms/)).toBeVisible();
+
+    await act(async () => {
+      resolveGet(jsonResponse([initial]));
+    });
+
+    expect(
+      screen.getByText("fast POST result", { selector: "code" }),
+    ).toBeVisible();
+    expect(
+      screen.getByText("slow GET history", { selector: "code" }),
+    ).toBeVisible();
+    expect(within(pulse).getByText(/ok · 20 ms/)).toBeVisible();
+    expect(onLoaded).toHaveBeenLastCalledWith(
+      7,
+      expect.arrayContaining([created]),
+    );
+  });
+
+  it("ignores an initial GET error that arrives after a successful POST", async () => {
+    let resolveGet!: (response: Response) => void;
+    let resolvePost!: (response: Response) => void;
+    const onLoaded = vi.fn();
+    const created = {
+      id: 3,
+      code: "survives late GET error",
+      stdout: "created",
+      stderr: "",
+      images: [],
+      status: "ok",
+      duration_ms: 30,
+      created_at: "2026-07-29T01:01:00Z",
+    };
+    vi.mocked(fetch).mockImplementation(
+      (_input: string | URL | Request, init?: RequestInit) =>
+        new Promise<Response>((resolve) => {
+          if (init?.method === "POST") resolvePost = resolve;
+          else resolveGet = resolve;
+        }),
+    );
+    const user = userEvent.setup();
+
+    renderWithProviders(<ExecutionWithPulse onLoaded={onLoaded} />);
+    await waitFor(() => expect(vi.mocked(fetch)).toHaveBeenCalledTimes(1));
+    await user.click(screen.getByRole("button", { name: "Run code" }));
+    await act(async () => {
+      resolvePost(jsonResponse(created, 201));
+    });
+    expect(
+      await screen.findByText("survives late GET error", {
+        selector: "code",
+      }),
+    ).toBeVisible();
+
+    await act(async () => {
+      resolveGet(jsonResponse({ detail: "服务暂时不可用，请稍后重试" }, 503));
+    });
+
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(
+      screen.getByText("survives late GET error", { selector: "code" }),
+    ).toBeVisible();
+    expect(
+      within(screen.getByRole("region", { name: "Data Pulse" })).getByText(
+        /ok · 30 ms/,
+      ),
+    ).toBeVisible();
+    expect(onLoaded).toHaveBeenLastCalledWith(7, [created]);
   });
 
   it("revokes every execution image URL when images are replaced or unmounted", async () => {
