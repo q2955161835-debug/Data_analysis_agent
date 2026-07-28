@@ -12,13 +12,13 @@ export function DataTable<Row>({
   columns,
   rows,
   rowKey,
-  emptyMessage = "No data",
+  emptyMessage,
 }: {
   caption: string;
   columns: Array<DataTableColumn<Row>>;
   rows: Row[];
   rowKey: (row: Row) => Key;
-  emptyMessage?: string;
+  emptyMessage: string;
 }) {
   return (
     <div className="ui-table-scroll">

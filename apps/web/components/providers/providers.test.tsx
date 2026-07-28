@@ -101,6 +101,8 @@ describe("I18nProvider", () => {
     container.innerHTML = serverHtml;
     document.body.append(container);
 
+    expect(container.textContent).toBe("");
+
     let root: ReturnType<typeof hydrateRoot>;
     await act(async () => {
       root = hydrateRoot(

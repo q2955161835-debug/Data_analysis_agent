@@ -28,6 +28,8 @@ const I18nContext = createContext<I18nContextValue | null>(null);
 function preferredLanguage(): Language {
   const saved = localStorage.getItem("language");
   if (saved === "zh-CN" || saved === "en") return saved;
+  const prepared = document.documentElement.dataset.language;
+  if (prepared === "zh-CN" || prepared === "en") return prepared;
   return navigator.language.toLowerCase().startsWith("zh") ? "zh-CN" : "en";
 }
 
@@ -71,7 +73,15 @@ export function I18nProvider({ children }: { children: ReactNode }) {
     [dictionary, language, locale],
   );
 
-  return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>;
+  return (
+    <I18nContext.Provider value={value}>
+      {initialized ? (
+        children
+      ) : (
+        <div className="preference-boot" aria-hidden="true" />
+      )}
+    </I18nContext.Provider>
+  );
 }
 
 function applyLanguage(language: Language): void {

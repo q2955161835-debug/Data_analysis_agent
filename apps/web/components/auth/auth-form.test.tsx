@@ -125,6 +125,7 @@ describe("AuthForm", () => {
     renderAuth("login");
     const email = screen.getByLabelText("邮箱");
 
+    expect(screen.getByLabelText("显示设置")).toBeVisible();
     await user.type(email, "draft@example.com");
     await user.selectOptions(
       screen.getByRole("combobox", { name: "主题" }),

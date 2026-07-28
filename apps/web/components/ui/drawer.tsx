@@ -8,11 +8,20 @@ import { IconButton } from "./icon-button";
 type DrawerProps = {
   open: boolean;
   title: string;
+  closeLabel: string;
+  backdropCloseLabel: string;
   onClose: () => void;
   children: ReactNode;
 };
 
-export function Drawer({ open, title, onClose, children }: DrawerProps) {
+export function Drawer({
+  open,
+  title,
+  closeLabel,
+  backdropCloseLabel,
+  onClose,
+  children,
+}: DrawerProps) {
   const titleId = useId();
 
   useEffect(() => {
@@ -31,7 +40,7 @@ export function Drawer({ open, title, onClose, children }: DrawerProps) {
       <button
         type="button"
         className="ui-drawer-backdrop"
-        aria-label="Close drawer backdrop"
+        aria-label={backdropCloseLabel}
         onClick={onClose}
       />
       <section
@@ -43,7 +52,7 @@ export function Drawer({ open, title, onClose, children }: DrawerProps) {
         <header className="ui-drawer__header">
           <h2 id={titleId}>{title}</h2>
           <IconButton
-            label="Close"
+            label={closeLabel}
             icon={<X size={18} strokeWidth={1.75} aria-hidden />}
             onClick={onClose}
           />

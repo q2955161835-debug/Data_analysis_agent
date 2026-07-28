@@ -1,6 +1,7 @@
 export const zhCN = {
   "app.name": "数据分析 Agent",
   "app.tagline": "让复杂数据变得可见、可控、可追溯",
+  "settings.display": "显示设置",
   "settings.language": "语言",
   "settings.theme": "主题",
   "settings.chinese": "中文",
@@ -59,6 +60,7 @@ export type MessageKey = keyof typeof zhCN;
 export const en: Record<MessageKey, string> = {
   "app.name": "Data Analysis Agent",
   "app.tagline": "Make complex data visible, controllable, and traceable",
+  "settings.display": "Display settings",
   "settings.language": "Language",
   "settings.theme": "Theme",
   "settings.chinese": "Chinese",

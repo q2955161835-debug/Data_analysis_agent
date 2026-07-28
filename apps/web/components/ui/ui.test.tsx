@@ -52,13 +52,22 @@ describe("shared UI primitives", () => {
     const onClose = vi.fn();
     const user = userEvent.setup();
     render(
-      <Drawer open title="Create project" onClose={onClose}>
+      <Drawer
+        open
+        title="创建项目"
+        closeLabel="关闭"
+        backdropCloseLabel="关闭抽屉背景"
+        onClose={onClose}
+      >
         Drawer content
       </Drawer>,
     );
 
-    expect(screen.getByRole("dialog", { name: "Create project" })).toBeVisible();
-    await user.click(screen.getByRole("button", { name: "Close" }));
+    expect(screen.getByRole("dialog", { name: "创建项目" })).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: "关闭抽屉背景" }),
+    ).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "关闭" }));
     expect(onClose).toHaveBeenCalledOnce();
   });
 
@@ -85,6 +94,7 @@ describe("shared UI primitives", () => {
         caption="Projects"
         rows={[{ id: 9, name: "Customer study", status: "Ready" }]}
         rowKey={(row) => row.id}
+        emptyMessage="暂无数据"
         columns={[
           { key: "name", header: "Name", render: (row) => row.name },
           { key: "status", header: "Status", render: (row) => row.status },

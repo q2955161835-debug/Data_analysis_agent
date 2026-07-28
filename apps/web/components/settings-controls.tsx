@@ -9,7 +9,7 @@ export function SettingsControls() {
   const { theme, setTheme } = useTheme();
 
   return (
-    <div className="settings-controls" aria-label="Display settings">
+    <div className="settings-controls" aria-label={t("settings.display")}>
       <Select
         compact
         label={t("settings.language")}
