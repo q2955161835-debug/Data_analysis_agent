@@ -1,0 +1,119 @@
+"use client";
+
+import { Compass, Wrench, X } from "lucide-react";
+import { useEffect, useId, useRef } from "react";
+
+import { useI18n } from "@/components/providers/i18n-provider";
+import { IconButton } from "@/components/ui";
+import type { ConversationMode } from "@/lib/contracts";
+
+export function ModeDialog({
+  open,
+  title,
+  description,
+  pending = false,
+  onChoose,
+  onClose,
+}: {
+  open: boolean;
+  title: string;
+  description: string;
+  pending?: boolean;
+  onChoose: (mode: ConversationMode) => void;
+  onClose: () => void;
+}) {
+  const { t } = useI18n();
+  const titleId = useId();
+  const firstButtonRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    firstButtonRef.current?.focus();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !pending) onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [onClose, open, pending]);
+
+  if (!open) return null;
+  return (
+    <div className="mode-dialog-layer">
+      <button
+        type="button"
+        className="mode-dialog-backdrop"
+        aria-label={t("common.close")}
+        disabled={pending}
+        onClick={onClose}
+      />
+      <section
+        className="mode-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+      >
+        <header>
+          <div>
+            <h2 id={titleId}>{title}</h2>
+            <p>{description}</p>
+          </div>
+          <IconButton
+            label={t("common.close")}
+            icon={<X size={18} aria-hidden />}
+            disabled={pending}
+            onClick={onClose}
+          />
+        </header>
+        <div className="mode-dialog__choices">
+          <ModeChoice
+            ref={firstButtonRef}
+            icon={<Compass size={20} aria-hidden />}
+            title={t("mode.service")}
+            description={t("mode.serviceDescription")}
+            disabled={pending}
+            onClick={() => onChoose("service")}
+          />
+          <ModeChoice
+            icon={<Wrench size={20} aria-hidden />}
+            title={t("mode.pro")}
+            description={t("mode.proDescription")}
+            disabled={pending}
+            onClick={() => onChoose("pro")}
+          />
+        </div>
+      </section>
+    </div>
+  );
+}
+
+function ModeChoice({
+  ref,
+  icon,
+  title,
+  description,
+  disabled,
+  onClick,
+}: {
+  ref?: React.Ref<HTMLButtonElement>;
+  icon: React.ReactNode;
+  title: string;
+  description: string;
+  disabled: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      ref={ref}
+      type="button"
+      className="mode-choice"
+      disabled={disabled}
+      onClick={onClick}
+    >
+      <span className="mode-choice__icon">{icon}</span>
+      <span>
+        <strong>{title}</strong>
+        <small>{description}</small>
+      </span>
+    </button>
+  );
+}

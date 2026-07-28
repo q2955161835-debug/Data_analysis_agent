@@ -77,6 +77,21 @@ describe("normalizeApiError", () => {
     expect(error.safeDetailZh).toBeUndefined();
     expect(error.message).not.toContain("private");
   });
+
+  it("accepts the backend business-line validation detail without logging it as unknown", () => {
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    const detail =
+      "业务线须为 ('survey', 'econometrics', 'scraping', 'enterprise') 之一";
+
+    const error = normalizeApiError({ detail }, 422);
+
+    expect(error).toMatchObject({
+      status: 422,
+      messageKey: "errors.validation.invalid",
+      safeDetailZh: detail,
+    });
+    expect(consoleError).not.toHaveBeenCalled();
+  });
 });
 
 describe("api", () => {

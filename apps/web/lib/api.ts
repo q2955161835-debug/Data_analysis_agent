@@ -107,7 +107,7 @@ export function normalizeApiError(body: unknown, status: number): ApiError {
   }
   if (
     typeof detail === "string" &&
-    /^(?:(?:mode|role|provider|业务线) 须为 .+之一|message_id 不属于该会话)$/u.test(
+    /^(?:(?:mode|role|provider|业务线)\s*须为\s+.+之一|message_id 不属于该会话)$/u.test(
       detail,
     )
   ) {

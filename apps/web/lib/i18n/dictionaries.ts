@@ -1,3 +1,6 @@
+import { enPortal, zhPortal } from "./portal-dictionary";
+import { enWorkspace, zhWorkspace } from "./workspace-dictionary";
+
 export const zhCN = {
   "app.name": "数据分析 Agent",
   "app.tagline": "让复杂数据变得可见、可控、可追溯",
@@ -53,6 +56,8 @@ export const zhCN = {
   "errors.generic.request": "操作失败，请稍后重试或联系客服。",
   "errors.generic.server": "服务器暂时无法完成请求，请稍后重试。",
   "errors.generic.unavailable": "服务暂时不可用，请稍后重试。",
+  ...zhPortal,
+  ...zhWorkspace,
 } as const;
 
 export type MessageKey = keyof typeof zhCN;
@@ -112,4 +117,6 @@ export const en: Record<MessageKey, string> = {
   "errors.generic.request": "Operation failed. Try again later or contact support.",
   "errors.generic.server": "The server could not complete the request. Try again.",
   "errors.generic.unavailable": "The service is temporarily unavailable. Try again.",
+  ...enPortal,
+  ...enWorkspace,
 };

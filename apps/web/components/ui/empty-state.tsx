@@ -1,5 +1,5 @@
 import { Inbox } from "lucide-react";
-import type { ReactNode } from "react";
+import { useId, type ReactNode } from "react";
 
 export function EmptyState({
   title,
@@ -10,10 +10,11 @@ export function EmptyState({
   description?: string;
   action?: ReactNode;
 }) {
+  const titleId = useId();
   return (
-    <section className="ui-state" aria-labelledby="empty-state-title">
+    <section className="ui-state" aria-labelledby={titleId}>
       <Inbox size={28} strokeWidth={1.75} aria-hidden />
-      <h2 id="empty-state-title">{title}</h2>
+      <h2 id={titleId}>{title}</h2>
       {description ? <p>{description}</p> : null}
       {action}
     </section>
