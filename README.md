@@ -9,13 +9,13 @@
 - Python 3.11+
 - Node.js 与 npm
 
-后端在启动时以 `server/` 为工作目录读取 `.env`，请从根目录模板创建本地真账本（禁止提交真实配置）：
+后端会稳定读取仓库根 `.env`，不受启动时工作目录影响。请从根目录模板创建唯一的本地真账本（禁止提交真实配置）：
 
 ```powershell
-Copy-Item .env.example server/.env
+Copy-Item .env.example .env
 ```
 
-按需修改 `server/.env` 中的配置。`ADMIN_EMAILS` 是逗号分隔的管理员邮箱白名单；留空则不授予管理员身份。若使用 Compose，请另行将同一模板复制为根目录 `.env`，因为 Compose 读取根目录该文件。
+按需修改根 `.env` 中的配置；本地开发脚本与 Compose 共用这一份真账本。`ADMIN_EMAILS` 是逗号分隔的管理员邮箱白名单；留空则不授予管理员身份。
 
 安装开发依赖后启动：
 
