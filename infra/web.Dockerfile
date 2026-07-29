@@ -23,9 +23,6 @@ RUN npm ci --omit=dev
 COPY --from=builder /app/.next ./.next
 COPY --from=builder /app/public ./public
 
-ARG NEXT_PUBLIC_API_BASE=http://127.0.0.1:8000
-ENV NEXT_PUBLIC_API_BASE=${NEXT_PUBLIC_API_BASE}
-
 EXPOSE 3000
 
 CMD ["npm", "run", "start", "--", "-p", "3000"]

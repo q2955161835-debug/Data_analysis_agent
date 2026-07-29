@@ -36,8 +36,20 @@ npm --prefix apps/web install
 
 脚本会分别在 `server/` 和 `apps/web/` 启动后端与前端；可从任意调用目录运行。它只会清理自己启动的进程树，不会按端口终止已有服务。
 
+开发脚本只从根 `.env` 读取精确的 `NEXT_PUBLIC_API_BASE` 键并传给前端进程，不会执行 `.env` 内容。修改这个公开变量后，需要重启前端开发脚本才能生效。
+
 - 前端：<http://127.0.0.1:3000>
 - 后端健康检查：<http://127.0.0.1:8000/api/health>
+
+### Docker Compose
+
+从仓库根目录运行；显式指定根 `.env`，并在启动时重建镜像：
+
+```bash
+docker compose --env-file .env -f infra/docker-compose.yml up --build
+```
+
+`NEXT_PUBLIC_API_BASE` 在 Next.js Web 镜像的构建期写入浏览器 bundle。修改该公开变量后，必须再次运行上述带 `--build` 的命令重建 Web 镜像；仅重启容器不会更新浏览器中的值。
 
 ## 验证
 
