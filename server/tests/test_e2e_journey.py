@@ -113,17 +113,20 @@ def test_full_m1_user_journey_uses_fake_provider_and_leaves_audit_trail(client, 
         headers=headers,
     )
     assert confirmation.status_code == 200
-    assert confirmation.json()["conversation"]["state"] == "plan_confirm"
+    confirmation_body = confirmation.json()
+    assert confirmation_body["conversation"]["state"] == "plan_confirm"
+    fork_message_id = confirmation_body["assistant_message"]["id"]
 
     fork_response = client.post(
         f"/api/conversations/{conversation_id}/fork",
-        json={"message_id": first_message.json()["user_message"]["id"], "mode": "pro"},
+        json={"message_id": fork_message_id, "mode": "pro"},
         headers=headers,
     )
     assert fork_response.status_code == 201
     child_conversation_id = fork_response.json()["id"]
     assert fork_response.json()["state"] == "plan_confirm"
     assert fork_response.json()["mode"] == "pro"
+    assert fork_response.json()["fork_message_id"] == fork_message_id
 
     child_message = client.post(
         f"/api/conversations/{child_conversation_id}/messages",
