@@ -12,5 +12,7 @@
 **/.next/
 data/
 uploads/
+server/data/
+server/uploads/
 try/
 doc/
