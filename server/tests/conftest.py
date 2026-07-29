@@ -2,8 +2,13 @@ import os
 import shutil
 from pathlib import Path
 
-# 必须在导入 app 之前设置：测试用共享内存 SQLite
+# 必须在导入 app 之前设置：测试用共享内存 SQLite，并隔离根 .env 的真实模型，
+# 避免单元测试误调用外部 Provider、消耗额度或受本机配置影响。
 os.environ["DATABASE_URL"] = "sqlite://"
+os.environ["PLATFORM_PROVIDER"] = "fake"
+os.environ["PLATFORM_MODEL"] = "fake-mini"
+os.environ["PLATFORM_API_KEY"] = ""
+os.environ["PLATFORM_API_BASE"] = ""
 
 import pytest
 from fastapi.testclient import TestClient
