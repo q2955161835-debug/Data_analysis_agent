@@ -34,3 +34,4 @@ Thumbs.db
 # 临时
 try/*.tmp
 *.log
+.worktrees/
