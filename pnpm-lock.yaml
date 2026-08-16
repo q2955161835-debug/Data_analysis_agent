@@ -159,6 +159,19 @@ importers:
         specifier: ^6.0.3
         version: 6.0.3
 
+  packages/skills-runtime:
+    dependencies:
+      '@data-analysis-agent/harness-adapter':
+        specifier: workspace:*
+        version: link:../harness-adapter
+      '@data-analysis-agent/policies':
+        specifier: workspace:*
+        version: link:../policies
+    devDependencies:
+      typescript:
+        specifier: ^6.0.3
+        version: 6.0.3
+
   packages/workflow-core:
     dependencies:
       '@data-analysis-agent/contracts':

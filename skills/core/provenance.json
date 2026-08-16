@@ -1,0 +1,120 @@
+{
+  "schemaVersion": "1.0",
+  "skills": [
+    {
+      "name": "task-workspace",
+      "version": "1.0.0",
+      "source": "adapted",
+      "sourceUrl": "file:///D:/1Folder/数据分析工作区",
+      "license": "MIT",
+      "requiredTools": ["workspace_create"],
+      "riskClasses": ["write"]
+    },
+    {
+      "name": "requirement-plan",
+      "version": "1.0.0",
+      "source": "adapted",
+      "sourceUrl": "file:///D:/1Folder/数据分析工作区",
+      "license": "MIT",
+      "requiredTools": ["workflow_plan"],
+      "riskClasses": ["read", "write"]
+    },
+    {
+      "name": "adaptive-analysis-workflow",
+      "version": "1.0.0",
+      "source": "project",
+      "license": "MIT",
+      "requiredTools": ["workflow_plan"],
+      "riskClasses": ["read", "write"]
+    },
+    {
+      "name": "data-analysis-customer-service",
+      "version": "1.0.0",
+      "source": "adapted",
+      "sourceUrl": "file:///D:/1Folder/数据分析工作区",
+      "license": "MIT",
+      "requiredTools": [],
+      "riskClasses": ["read"]
+    },
+    {
+      "name": "reference-paper-distillation",
+      "version": "1.0.0",
+      "source": "adapted",
+      "sourceUrl": "file:///D:/1Folder/数据分析工作区",
+      "license": "MIT",
+      "requiredTools": ["artifact_read"],
+      "riskClasses": ["read"]
+    },
+    {
+      "name": "data-quality-provenance",
+      "version": "1.0.0",
+      "source": "adapted",
+      "sourceUrl": "file:///D:/1Folder/数据分析工作区",
+      "license": "MIT",
+      "requiredTools": ["worker_run"],
+      "riskClasses": ["read", "write", "external_code"]
+    },
+    {
+      "name": "workspace-scraping",
+      "version": "1.0.0",
+      "source": "adapted",
+      "sourceUrl": "file:///D:/1Folder/数据分析工作区",
+      "license": "MIT",
+      "requiredTools": ["workflow_plan"],
+      "riskClasses": ["read", "write"]
+    },
+    {
+      "name": "web-scraping",
+      "version": "1.0.0",
+      "source": "adapted",
+      "sourceUrl": "file:///D:/1Folder/数据分析工作区",
+      "license": "MIT",
+      "requiredTools": ["scraping_run"],
+      "riskClasses": ["read", "network", "write", "external_code"]
+    },
+    {
+      "name": "statistical-analysis",
+      "version": "1.0.0",
+      "source": "adapted",
+      "sourceUrl": "file:///D:/1Folder/数据分析工作区",
+      "license": "MIT",
+      "requiredTools": ["worker_run"],
+      "riskClasses": ["read", "write", "external_code"]
+    },
+    {
+      "name": "econometrics-analysis",
+      "version": "1.0.0",
+      "source": "adapted",
+      "sourceUrl": "file:///D:/1Folder/数据分析工作区",
+      "license": "MIT",
+      "requiredTools": ["worker_run"],
+      "riskClasses": ["read", "write", "external_code"]
+    },
+    {
+      "name": "enterprise-analysis",
+      "version": "1.0.0",
+      "source": "adapted",
+      "sourceUrl": "file:///D:/1Folder/数据分析工作区",
+      "license": "MIT",
+      "requiredTools": ["worker_run"],
+      "riskClasses": ["read", "write", "external_code"]
+    },
+    {
+      "name": "deliverable-production",
+      "version": "1.0.0",
+      "source": "adapted",
+      "sourceUrl": "file:///D:/1Folder/数据分析工作区",
+      "license": "MIT",
+      "requiredTools": ["worker_run"],
+      "riskClasses": ["read", "write", "external_code"]
+    },
+    {
+      "name": "delivery-validation",
+      "version": "1.0.0",
+      "source": "project",
+      "license": "MIT",
+      "requiredTools": ["worker_run"],
+      "riskClasses": ["read", "write", "external_code"]
+    }
+  ]
+}
