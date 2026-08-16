@@ -6,6 +6,7 @@ import type {
 
 import { workflowError } from './errors.js'
 import { validatePlan } from './plan-validator.js'
+import { CapabilityRegistry } from './capability-registry.js'
 import type { CapabilityDescriptor, RequirementSpec } from './types.js'
 
 
@@ -28,28 +29,9 @@ function compareRoutes(left: RouteState, right: RouteState): number {
 
 
 function validateCapabilities(capabilities: readonly CapabilityDescriptor[]): CapabilityDescriptor[] {
-  const sorted = [...capabilities].sort((left, right) => left.id.localeCompare(right.id, 'en'))
-  const ids = new Set<string>()
-  for (const capability of sorted) {
-    if (!/^[a-z0-9][a-z0-9-]*$/u.test(capability.id)) {
-      workflowError('CAPABILITY_ID_INVALID', 'capability ids must use kebab-case', { capability: capability.id })
-    }
-    if (ids.has(capability.id)) {
-      workflowError('CAPABILITY_ID_DUPLICATE', 'capability ids must be unique', { capability: capability.id })
-    }
-    ids.add(capability.id)
-    if (capability.operations.length === 0 || capability.operations.some(value => value.trim().length === 0)) {
-      workflowError('CAPABILITY_OPERATION_REQUIRED', 'capabilities require at least one operation', {
-        capability: capability.id,
-      })
-    }
-    if (capability.produces.length === 0) {
-      workflowError('CAPABILITY_OUTPUT_REQUIRED', 'capabilities require at least one produced media type', {
-        capability: capability.id,
-      })
-    }
-  }
-  return sorted
+  const registry = new CapabilityRegistry()
+  for (const capability of capabilities) registry.register(capability)
+  return [...registry.list()]
 }
 
 

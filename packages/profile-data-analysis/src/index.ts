@@ -89,3 +89,4 @@ export function composeOfflineSurface(surface: ProfileSurface): UnknownRecord[][
 
 export * from './manifest.js'
 export * from './system-prompt.js'
+export * from './capabilities.js'

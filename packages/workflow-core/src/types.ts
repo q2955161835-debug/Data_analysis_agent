@@ -2,6 +2,7 @@ import type {
   AcceptanceCheck,
   ArtifactRef,
   RiskClass,
+  WorkflowPlan,
 } from '@data-analysis-agent/contracts'
 
 
@@ -22,4 +23,12 @@ export interface CapabilityDescriptor {
   accepts: string[]
   produces: string[]
   defaultRisks: RiskClass[]
+}
+
+
+export interface ReplanRequest {
+  current: WorkflowPlan
+  completedStageIds: string[]
+  reason: 'new-evidence' | 'failed-assumption' | 'user-change' | 'missing-dependency'
+  evidence: ArtifactRef[]
 }

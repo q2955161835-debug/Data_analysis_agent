@@ -27,6 +27,7 @@
   },
   "dependencies": {
     "@data-analysis-agent/harness-adapter": "workspace:*",
+    "@data-analysis-agent/workflow-core": "workspace:*",
     "js-yaml": "^4.2.0"
   },
   "peerDependencies": {
