@@ -46,4 +46,21 @@ describe('core evidence and scraping skills', () => {
     expect(checks).toMatch(/before.*after|前.*后/iu)
     expect(checks).toMatch(/行级|row/iu)
   })
+
+  test('workspace-scraping governs collection without executing a browser', async () => {
+    const skill = await skillFile('workspace-scraping')
+    const sources = await skillFile('workspace-scraping', 'references/source-policy.md')
+
+    expect(skill).toContain('CollectionSpec')
+    expect(skill).toMatch(/不得.*浏览器|不能.*浏览器/u)
+    expect(skill).toMatch(/不得.*scraping_run|不能.*scraping_run/u)
+    expect(skill).toContain('web-scraping')
+    expect(skill).toMatch(/变量|字段/u)
+    expect(skill).toMatch(/去重.*核验.*脱敏/u)
+    expect(sources).toMatch(/官方|权威|二级/u)
+    expect(sources).toMatch(/允许来源|禁止来源/u)
+    expect(sources).toMatch(/冲突.*保留/u)
+    expect(sources).toMatch(/个人敏感信息/u)
+    expect(sources).toMatch(/URL.*时间.*SHA-256/u)
+  })
 })
