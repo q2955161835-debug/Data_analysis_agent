@@ -13,6 +13,19 @@ export interface ProfileOperationDescriptor {
 
 
 const OPERATIONS: readonly ProfileOperationDescriptor[] = [
+  ...['acquisition.crawl', 'acquisition.http_table'].map(operation => ({
+    capability: 'acquisition',
+    operation,
+    execution: 'worker' as const,
+    requiredSkills: ['web-scraping'],
+    accepts: [],
+    produces: [
+      'application/vnd.da.acquisition-records+json',
+      'application/vnd.da.acquisition-sources+json',
+      'text/html',
+    ],
+    defaultRisks: ['external_code', 'network', 'read', 'write'] as RiskClass[],
+  })),
   {
     capability: 'statistics',
     operation: 'survey.analyze',

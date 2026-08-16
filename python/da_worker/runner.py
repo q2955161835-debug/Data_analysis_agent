@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+from pathlib import PurePosixPath
 from time import perf_counter
 
 from pydantic import ValidationError
@@ -146,6 +147,25 @@ def run(
                 details={
                     "artifacts": unsupported_outputs,
                     "declaredMediaTypes": sorted(definition.output_media_types),
+                },
+            )
+        output_root = PurePosixPath(request.output_dir.replace("\\", "/"))
+        escaped_outputs = []
+        for artifact in response.artifacts:
+            artifact_path = PurePosixPath(artifact.path.replace("\\", "/"))
+            try:
+                artifact_path.relative_to(output_root)
+            except ValueError:
+                escaped_outputs.append({"path": artifact.path, "mediaType": artifact.media_type})
+        if escaped_outputs:
+            return _error_response(
+                code="WORKER_OUTPUT_PATH_INVALID",
+                message="One or more worker outputs escaped the declared stage output directory",
+                retryable=False,
+                elapsed_ms=elapsed_ms,
+                details={
+                    "artifacts": escaped_outputs,
+                    "outputDir": request.output_dir,
                 },
             )
     if elapsed_ms > request.limits.timeout_seconds * 1000:

@@ -45,11 +45,8 @@ def _validate_definition(definition: OperationDefinition) -> None:
         raise ValueError(
             "WORKER_PARAMETER_MODEL_PERMISSIVE: parameter_model must set extra='forbid'"
         )
-    _require_non_empty(
-        definition.input_media_types,
-        code="WORKER_INPUT_MEDIA_TYPES_INVALID",
-        label="input_media_types",
-    )
+    if any(not value.strip() for value in definition.input_media_types) or len(set(definition.input_media_types)) != len(definition.input_media_types):
+        raise ValueError("WORKER_INPUT_MEDIA_TYPES_INVALID: input_media_types must be non-empty values without duplicates")
     _require_non_empty(
         definition.output_media_types,
         code="WORKER_OUTPUT_MEDIA_TYPES_INVALID",

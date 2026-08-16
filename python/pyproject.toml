@@ -10,10 +10,13 @@ dependencies = [
     "statsmodels>=0.14",
     "openpyxl>=3.1",
     "python-docx>=1.1",
+    "httpx>=0.28,<1",
+    "selectolax>=0.3.21,<1",
 ]
 
 [project.optional-dependencies]
 dev = ["pytest>=8.2"]
+browser = ["playwright>=1.50,<2"]
 
 [project.scripts]
 da-worker = "da_worker.cli:main"
@@ -28,3 +31,4 @@ include = ["da_worker*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+addopts = "--import-mode=importlib"

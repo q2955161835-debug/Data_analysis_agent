@@ -17,7 +17,7 @@ function resolvePython() {
 const pythonPath = path.resolve('python')
 const completed = spawnSync(
   resolvePython(),
-  ['-m', 'pytest', 'python/tests', '-q', ...process.argv.slice(2)],
+  ['-m', 'pytest', '-c', 'python/pyproject.toml', 'python/tests', '-q', ...process.argv.slice(2)],
   {
     stdio: 'inherit',
     env: {

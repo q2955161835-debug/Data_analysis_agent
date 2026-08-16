@@ -59,7 +59,11 @@ describe('operation catalog contract', () => {
   test('does not advertise planned but unavailable operations', () => {
     const keys = createOperationCatalog().map(item => `${item.capability}/${item.operation}`)
 
-    expect(keys).toEqual(['statistics/survey.analyze'])
+    expect(keys).toEqual([
+      'acquisition/acquisition.crawl',
+      'acquisition/acquisition.http_table',
+      'statistics/survey.analyze',
+    ])
     expect(new Set(keys).size).toBe(keys.length)
   })
 })

@@ -78,9 +78,7 @@ def _registry(handler) -> OperationRegistry:
 def test_default_registry_preserves_the_existing_survey_operation() -> None:
     catalog = create_default_registry().catalog()
 
-    assert [f"{item['capability']}/{item['operation']}" for item in catalog] == [
-        "statistics/survey.analyze"
-    ]
+    assert "statistics/survey.analyze" in [f"{item['capability']}/{item['operation']}" for item in catalog]
 
 
 def test_runner_rejects_unknown_parameter_fields_before_handler(tmp_path: Path) -> None:
@@ -137,3 +135,21 @@ def test_runner_rejects_undeclared_output_media_type(tmp_path: Path) -> None:
 
     assert response.error is not None
     assert response.error.code == "WORKER_OUTPUT_MEDIA_TYPE_UNSUPPORTED"
+
+
+def test_runner_rejects_artifacts_outside_the_declared_stage_output(tmp_path: Path) -> None:
+    response = run(
+        _request(tmp_path),
+        operations=_registry(lambda _: _response().model_copy(
+            update={
+                "artifacts": [
+                    _response().artifacts[0].model_copy(
+                        update={"path": "work/acquisition/snapshots/leaked.html"},
+                    )
+                ]
+            },
+        )),
+    )
+
+    assert response.error is not None
+    assert response.error.code == "WORKER_OUTPUT_PATH_INVALID"

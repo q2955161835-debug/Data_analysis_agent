@@ -1,11 +1,33 @@
 from __future__ import annotations
 
+from .capabilities.acquisition.contracts import CrawlParams
+from .capabilities.acquisition.service import run_crawl, run_http_table
 from .capabilities.statistics.service import SurveyParameters, run_survey
 from .registry import OperationDefinition, OperationRegistry
 
 
 def create_default_registry() -> OperationRegistry:
     registry = OperationRegistry()
+    for operation, handler in [
+        ("acquisition.crawl", run_crawl),
+        ("acquisition.http_table", run_http_table),
+    ]:
+        registry.register(
+            OperationDefinition(
+                capability="acquisition",
+                operation=operation,
+                parameter_model=CrawlParams,
+                input_media_types=(),
+                output_media_types=(
+                    "application/vnd.da.acquisition-records+json",
+                    "application/vnd.da.acquisition-sources+json",
+                    "text/html",
+                ),
+                required_skills=("web-scraping",),
+                default_risks=("external_code", "network", "read", "write"),
+                handler=handler,
+            )
+        )
     registry.register(
         OperationDefinition(
             capability="statistics",
