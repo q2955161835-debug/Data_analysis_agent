@@ -265,14 +265,21 @@ export type ProjectToolDecision =
   | { kind: 'deny'; reason: string }
   | { kind: 'ask'; requestId: string; summary: string }
 
+export type ProjectMonotonicToolDecision =
+  | { kind: 'allow' }
+  | { kind: 'deny'; reason: string }
+
 export interface HarnessBridge {
   readonly capabilities: HarnessCapabilities
   registerTool(definition: {
     name: string
+    description: string
     inputSchema: object
+    outputSchema: object
     execute(args: unknown, signal: AbortSignal): Promise<unknown>
   }): () => void
-  addMonotonicToolGuard(guard: (call: ProjectToolCall) => Promise<ProjectToolDecision>): () => void
+  addMonotonicToolGuard(guard: (call: ProjectToolCall) => ProjectMonotonicToolDecision): () => void
+  addToolPolicy(policy: (call: ProjectToolCall) => Promise<ProjectToolDecision>): () => void
   observeToolResult(listener: (call: ProjectToolCall, result: unknown) => void): () => void
   observeSessionEvent(listener: (sessionId: string, event: unknown) => void): () => void
   listSkills(cwd: string): Promise<Array<{ name: string; description: string }>>
@@ -288,6 +295,8 @@ export function requireHarnessCapabilities(
   required: Array<keyof HarnessCapabilities>,
 ): void
 ```
+
+实施时按官方 `0.1.0-rc.6` 公共接口校正：工具注册必须声明 description 与显式 output schema/render；同步 `ctx.tools.guard()` 只承担不可放宽的 allow/deny 单调护栏，异步 ask/deny 策略通过 `tools/pre-execute` 映射；项目 event id 在 Adapter 内解析为 Harness session sequence 后再调用 fork。业务层不接触这些版本差异。
 
 - [ ] 编写 fake context 测试，覆盖完整能力、缺 approval、skills、monotonic guard、session event/fork、未知版本和上游新增字段；先预期失败。
 - [ ] `package.json` 对 Harness 公共包使用 peer dependency 范围并由根 lockfile 记录实际解析版本；禁止在业务包导入上游内部相对路径。
@@ -440,7 +449,7 @@ DEEPSEEK_API_KEY=
 ```
 
 - [ ] 写 `no-legacy.spec.ts`，断言旧目录、FastAPI/Next.js 依赖、`DATABASE_URL`、`JWT_SECRET`、`PLATFORM_API_KEY`、`NEXT_PUBLIC_API_BASE` 和旧启动命令不存在；先运行并预期失败。
-- [ ] 运行全量离线迁移门禁：`pnpm test:offline && pnpm test:python && pnpm doctor --offline`；全部通过才继续。
+- [ ] 运行全量离线迁移门禁：`pnpm test:offline && pnpm test:python && pnpm run doctor --offline`；全部通过才继续。
 - [ ] 先运行 `git status --short`，若出现清单外改动立即停止；仅暂存任务路径：`git add -- package.json pnpm-workspace.yaml pnpm-lock.yaml tsconfig.base.json vitest.config.ts packages python templates scripts tests try/migration README.md .env.example .gitignore`，再提交 `git commit -m "chore: Legacy删除前检查点"`。
 - [ ] 用 Git 删除清单中的 Legacy 文件；若发现清单外的高相关健康功能，停止并补充迁移映射，不扩大静默删除范围。
 - [ ] 重写 README 为 Profile 安装、官方 Web/Headless、任务工作区、Worker、离线测试和真实 API 门禁；删除 SaaS 能力承诺。
@@ -461,7 +470,7 @@ DEEPSEEK_API_KEY=
 
 - [ ] 先草拟 L2 验收项：双入口离线启动、Adapter 缺能力失败、Worker 契约、XLSX/路径安全、统计等价、工作区幂等、Legacy 删除守卫、无真实 API 调用；提交用户确认后再正式执行。
 - [ ] 由独立子 agent 运行局部验收，不扩展到 M2/M3 未实现能力。
-- [ ] 验证命令：`pnpm test:offline && pnpm test:python && pnpm typecheck && pnpm build && pnpm doctor --offline`；预期全绿。
+- [ ] 验证命令：`pnpm test:offline && pnpm test:python && pnpm typecheck && pnpm build && pnpm run doctor --offline`；预期全绿。
 - [ ] 验证工作区：`git status --short` 只允许验收/进展文档待提交；暂存这些文档后 `git diff --cached --check` 退出码 `0`。
 - [ ] 若结论“通过”，归档任务验收记录并更新进展；若“有条件通过/阻塞/不通过”，不得进入 M2，记录证据和回退提交。
 - [ ] 提交：`git add doc try/migration/legacy-inventory.md && git commit -m "docs: 完成M1验收与迁移记录"`。

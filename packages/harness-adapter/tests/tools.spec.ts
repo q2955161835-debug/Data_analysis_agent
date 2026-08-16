@@ -1,0 +1,83 @@
+import { describe, expect, test, vi } from 'vitest'
+
+import { createHarnessBridge } from '../src/index.js'
+import { createFakeContext } from './fake-context.js'
+
+
+describe('HarnessBridge tools', () => {
+  test('registers a current Harness tool with explicit input and output schemas', async () => {
+    const context = createFakeContext()
+    const bridge = createHarnessBridge(context)
+    const signal = new AbortController().signal
+    const execute = vi.fn(async (args: unknown, receivedSignal: AbortSignal) => ({ args, aborted: receivedSignal.aborted }))
+
+    const dispose = bridge.registerTool({
+      name: 'data_worker_run',
+      description: 'Run one bounded data analysis operation',
+      inputSchema: { type: 'object', additionalProperties: false, properties: {} },
+      outputSchema: { type: 'object', additionalProperties: true },
+      execute,
+    })
+
+    expect(context.tools.definitions).toHaveLength(1)
+    const registered = context.tools.definitions[0] as any
+    expect(registered.parameters).toEqual({ type: 'object', additionalProperties: false, properties: {} })
+    expect(registered.output.schema).toEqual({ type: 'object', additionalProperties: true })
+    await expect(registered.execute({ taskId: 'task-1' }, { signal })).resolves.toEqual({
+      args: { taskId: 'task-1' },
+      aborted: false,
+    })
+    expect(execute).toHaveBeenCalledOnce()
+    dispose()
+    expect(context.tools.definitions).toHaveLength(0)
+  })
+
+  test('maps a synchronous project denial onto the upstream monotonic guard', () => {
+    const context = createFakeContext()
+    const bridge = createHarnessBridge(context)
+    bridge.addMonotonicToolGuard((call) =>
+      call.taskId === 'allowed' ? { kind: 'allow' } : { kind: 'deny', reason: 'task policy denied' },
+    )
+    const guard = context.tools.guards[0]
+
+    expect(guard?.({ name: 'data_worker_run', arguments: { taskId: 'blocked' } })).toBe('task policy denied')
+    expect(guard?.({ name: 'data_worker_run', arguments: { taskId: 'allowed' } })).toBeUndefined()
+  })
+
+  test('delegates async allow decisions and preserves deny or ask decisions', async () => {
+    const context = createFakeContext()
+    const bridge = createHarnessBridge(context)
+    bridge.addToolPolicy(async (call) =>
+      call.taskId === 'allow'
+        ? { kind: 'allow' }
+        : call.taskId === 'ask'
+          ? { kind: 'ask', requestId: 'approval-1', summary: 'Confirm network access' }
+          : { kind: 'deny', reason: 'policy denied' },
+    )
+    const listener = context.listeners('tools/pre-execute')[0] as any
+    const next = vi.fn(async () => ({ kind: 'allow' }))
+
+    await expect(listener({ name: 'tool', arguments: { taskId: 'allow' } }, next)).resolves.toEqual({ kind: 'allow' })
+    await expect(listener({ name: 'tool', arguments: { taskId: 'deny' } }, next)).resolves.toEqual({ kind: 'deny', reason: 'policy denied' })
+    await expect(listener({ name: 'tool', arguments: { taskId: 'ask' } }, next)).resolves.toEqual({ kind: 'ask', reason: 'Confirm network access' })
+    expect(next).toHaveBeenCalledOnce()
+  })
+
+  test('observes final tool results through the project call shape', () => {
+    const context = createFakeContext()
+    const bridge = createHarnessBridge(context)
+    const listener = vi.fn()
+    bridge.observeToolResult(listener)
+    const upstreamListener = context.listeners('tools/result')[0] as any
+
+    upstreamListener(
+      { name: 'data_worker_run', arguments: { taskId: 'task-1', stageId: 'S001', runId: 'run-1' } },
+      { isError: false, value: { ok: true } },
+    )
+
+    expect(listener).toHaveBeenCalledWith(
+      { toolName: 'data_worker_run', args: { taskId: 'task-1', stageId: 'S001', runId: 'run-1' }, taskId: 'task-1', stageId: 'S001', runId: 'run-1' },
+      { isError: false, value: { ok: true } },
+    )
+  })
+})

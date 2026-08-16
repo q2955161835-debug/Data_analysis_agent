@@ -175,14 +175,14 @@ Python 侧 Pydantic 模型输出 `model_dump(mode="json", exclude_none=True)` �
 - [ ] 使用 `superpowers:subagent-driven-development` 按分计划顺序执行，每个任务先失败测试、后最小实现、再局部验收与提交。
 - [ ] 每个里程碑结束更新 `doc/进展记录/YYYY-MM-DD.md` 和对应模块/跨模块验收项。
 - [ ] 运行 `pnpm test:offline` 与 `pnpm test:python`；预期全部通过，且不读取 `DEEPSEEK_API_KEY`。
-- [ ] 运行 `pnpm doctor --offline`；预期报告 Harness 解析版本、Python、Skills、工作区和凭据状态，但不输出任何秘密值。
+- [ ] 运行 `pnpm run doctor --offline`；预期报告 Harness 解析版本、Python、Skills、工作区和凭据状态，但不输出任何秘密值。
 
 ### Task 3: 在用户提供本地测试凭据后执行 M4
 
 **Plan file:** `doc/计划/2026-08-16-M4-M5真实集成验收与打包.md`
 
 - [ ] 在任何真实模型命令前暂停并通知用户：仅在本地 `.env` 或 Harness Credential Service 配置专用 DeepSeek 测试 API，禁止在聊天中粘贴 Key。
-- [ ] 用户确认配置完成后运行 `pnpm doctor --require-live-deepseek`；预期只显示 `configured: true`、可用模型与连通性，不回显凭据。
+- [ ] 用户确认配置完成后运行 `pnpm run doctor --require-live-deepseek`；预期只显示 `configured: true`、可用模型与连通性，不回显凭据。
 - [ ] 若未配置，创建结论为“阻塞”的 M4 验收记录并停止；不得用 Fake Provider 继续冒充 M4。
 - [ ] 若配置有效，执行真实 Headless 与官方 Web E2E，验证流式、工具、门禁、恢复、分叉和交付物。
 

@@ -1,0 +1,57 @@
+import {
+  detectHarnessCapabilities,
+  type HarnessCapabilities,
+} from './capabilities.js'
+import {
+  forkHarnessSession,
+  listHarnessSkills,
+  loadHarnessSkill,
+  observeSessionEvents,
+  requestHarnessApproval,
+} from './sessions.js'
+import {
+  observeProjectToolResult,
+  registerMonotonicGuard,
+  registerProjectTool,
+  registerToolPolicy,
+  type ProjectMonotonicToolDecision,
+  type ProjectToolCall,
+  type ProjectToolDecision,
+  type ProjectToolDefinition,
+} from './tools.js'
+
+
+export * from './capabilities.js'
+export * from './sessions.js'
+export * from './tools.js'
+export * from './version.js'
+
+
+export interface HarnessBridge {
+  readonly capabilities: HarnessCapabilities
+  registerTool(definition: ProjectToolDefinition): () => void
+  addMonotonicToolGuard(guard: (call: ProjectToolCall) => ProjectMonotonicToolDecision): () => void
+  addToolPolicy(policy: (call: ProjectToolCall) => Promise<ProjectToolDecision>): () => void
+  observeToolResult(listener: (call: ProjectToolCall, result: unknown) => void): () => void
+  observeSessionEvent(listener: (sessionId: string, event: unknown) => void): () => void
+  listSkills(cwd: string): Promise<Array<{ name: string; description: string }>>
+  loadSkill(name: string, cwd: string): Promise<{ name: string; description: string; content: string }>
+  requestApproval(request: { id: string; summary: string }): Promise<'approved' | 'denied' | 'cancelled'>
+  forkSession(sourceSessionId: string, boundaryEventId: string, childSessionId: string): Promise<void>
+}
+
+
+export function createHarnessBridge(context: unknown): HarnessBridge {
+  return {
+    capabilities: detectHarnessCapabilities(context),
+    registerTool: definition => registerProjectTool(context, definition),
+    addMonotonicToolGuard: guard => registerMonotonicGuard(context, guard),
+    addToolPolicy: policy => registerToolPolicy(context, policy),
+    observeToolResult: listener => observeProjectToolResult(context, listener),
+    observeSessionEvent: listener => observeSessionEvents(context, listener),
+    listSkills: cwd => listHarnessSkills(context, cwd),
+    loadSkill: (name, cwd) => loadHarnessSkill(context, name, cwd),
+    requestApproval: request => requestHarnessApproval(context, request),
+    forkSession: (source, boundary, child) => forkHarnessSession(context, source, boundary, child),
+  }
+}
