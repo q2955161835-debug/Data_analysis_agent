@@ -56,7 +56,7 @@ DeepSeek Harness 当前处于 Developer Preview，可能发生破坏性变化。
 6. 用户确认需求、方法、阶段和验收标准后，Agent 才进入正式执行。
 7. 每个阶段结束后，Agent 根据新证据重新评估后续 DAG。改变数据范围、分析方法、关键变量、风险或交付口径时展示计划差异并重新确认。
 8. Agent 完成综合审校，独立 Review Agent 只依据产物和规格执行验收。
-9. 用户确认候选交付后，文件进入 `output/final/`，并生成交付清单、哈希、复现命令和限制说明。
+9. 候选交付先由独立 validation operation 绑定 manifest 哈希完成数值、隐私和文件可读性验证；验证通过后，用户对同一 run/manifest 执行最终确认，Harness 发布工具才将文件原子写入 `output/final/`，并生成交付清单、哈希、复现命令和限制说明。
 
 ## 5. 总体架构
 
@@ -220,9 +220,11 @@ work/workflow/
    ├─ 验证阶段结果
    ├─ 写入证据与事件
    └─ 重新评估后续 DAG
-→ 综合审校
+→ 生成 candidate 与 manifest
+→ 独立 validation operation 验证
 → 独立 Review Agent 验收
-→ 用户确认最终交付
+→ 用户确认同一 run/manifest
+→ Harness 发布工具原子写入 final
 ```
 
 每个阶段必须声明：阶段 ID、目标、能力域、依赖、输入、预期输出、所需 Skills、工具/Worker 接口、风险等级、审批要求、自动测试、人工检查和完成条件。
@@ -236,8 +238,12 @@ S001 需求与变量确认
 → S004 问卷统计
 → S005 面板计量补充
 → S006 企业指标解释
-→ S007 综合报告与交付
+→ S007 候选报告生产（delivery.package）
+→ S008 独立交付验证（validation.verify）
+→ S009 最终发布（delivery.publish）
 ```
+
+工作流路由以 `capability/operation` 为节点身份，而不是仅以 capability 为节点身份；因此同一任务允许 delivery capability 在候选生产和最终发布两个阶段分别出现。最终发布操作只接受绑定候选 manifest 的验证结果，不能从分析结果或候选文件直接跳转。
 
 ### 7.1 计划变更
 
