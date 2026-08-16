@@ -12,6 +12,14 @@ OperationHandler = Callable[[WorkerRequest], WorkerResponse]
 DEFAULT_OPERATIONS: dict[OperationKey, OperationHandler] = {}
 
 
+def _default_operations() -> Mapping[OperationKey, OperationHandler]:
+    if not DEFAULT_OPERATIONS:
+        from .capabilities.statistics.service import run_survey
+
+        DEFAULT_OPERATIONS[("statistics", "survey.analyze")] = run_survey
+    return DEFAULT_OPERATIONS
+
+
 def _elapsed_ms(started: float) -> int:
     return max(0, round((perf_counter() - started) * 1000))
 
@@ -49,7 +57,7 @@ def run(
     operations: Mapping[OperationKey, OperationHandler] | None = None,
 ) -> WorkerResponse:
     started = perf_counter()
-    registry = DEFAULT_OPERATIONS if operations is None else operations
+    registry = _default_operations() if operations is None else operations
     handler = registry.get((request.capability, request.operation))
     if handler is None:
         return _error_response(

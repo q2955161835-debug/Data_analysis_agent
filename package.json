@@ -12,7 +12,7 @@
     "typecheck": "pnpm -r --if-present typecheck",
     "test": "pnpm test:offline",
     "test:offline": "vitest run",
-    "test:python": "python -m pytest python/tests -q",
+    "test:python": "node scripts/run-python-tests.mjs",
     "doctor": "node scripts/doctor.mjs",
     "compat": "node scripts/compat-matrix.mjs",
     "task:new": "node scripts/new-data-task.mjs"
