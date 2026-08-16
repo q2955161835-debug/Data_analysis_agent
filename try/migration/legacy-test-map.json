@@ -1,0 +1,83 @@
+{
+  "schemaVersion": "1.0",
+  "items": [
+    {
+      "source": "server/app/engine/survey/stats.py",
+      "target": "python/da_worker/capabilities/statistics/survey.py",
+      "disposition": "migrate",
+      "preservingTests": ["python/tests/migration/test_legacy_characterization.py"]
+    },
+    {
+      "source": "server/app/engine/survey/report.py",
+      "target": "python/da_worker/capabilities/delivery/docx_report.py",
+      "disposition": "migrate",
+      "preservingTests": ["python/tests/migration/test_legacy_characterization.py"]
+    },
+    {
+      "source": "server/app/engine/survey/chain.py",
+      "target": "python/da_worker/security/xlsx_preflight.py",
+      "disposition": "migrate",
+      "preservingTests": ["python/tests/security/test_xlsx_preflight.py", "python/tests/io/test_tabular.py"]
+    },
+    {
+      "source": "server/app/services/projects_fs.py",
+      "target": "python/da_worker/security/paths.py",
+      "disposition": "migrate",
+      "preservingTests": ["python/tests/security/test_paths.py"]
+    },
+    {
+      "source": "server/app/core/text.py",
+      "target": "python/da_worker/security/text.py",
+      "disposition": "migrate",
+      "preservingTests": ["python/tests/security/test_text.py"]
+    },
+    {
+      "source": "server/app/orchestration/guardrails.py",
+      "target": "packages/policies/src/integrity.ts",
+      "disposition": "migrate",
+      "preservingTests": ["packages/policies/tests/integrity.spec.ts"]
+    },
+    {
+      "source": "apps/web",
+      "target": "packages/profile-data-analysis",
+      "disposition": "replace-by-harness",
+      "preservingTests": ["packages/profile-data-analysis/tests/offline-web.spec.ts"]
+    },
+    {
+      "source": "server/app/main.py",
+      "target": "packages/profile-data-analysis",
+      "disposition": "replace-by-harness",
+      "preservingTests": ["packages/profile-data-analysis/tests/offline-headless.spec.ts"]
+    },
+    {
+      "source": "server/app/models",
+      "target": "packages/contracts/src/events.ts",
+      "disposition": "replace-by-harness",
+      "preservingTests": ["tests/contract/contracts.spec.ts"]
+    },
+    {
+      "source": "server/app/routers",
+      "target": "packages/tools",
+      "disposition": "replace-by-harness",
+      "preservingTests": ["tests/migration/no-legacy.spec.ts"]
+    },
+    {
+      "source": "server/app/models/user.py",
+      "target": null,
+      "disposition": "delete-product-scope",
+      "preservingTests": ["tests/migration/no-legacy.spec.ts"]
+    },
+    {
+      "source": "server/app/models/billing.py",
+      "target": null,
+      "disposition": "delete-product-scope",
+      "preservingTests": ["tests/migration/no-legacy.spec.ts"]
+    },
+    {
+      "source": "apps/web/app/studio",
+      "target": null,
+      "disposition": "delete-product-scope",
+      "preservingTests": ["tests/migration/no-legacy.spec.ts"]
+    }
+  ]
+}
