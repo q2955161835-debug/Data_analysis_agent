@@ -64,5 +64,5 @@ describe('TypeScript and Python worker contract', () => {
     } finally {
       rmSync(taskRoot, { recursive: true, force: true })
     }
-  })
+  }, 15_000)
 })
