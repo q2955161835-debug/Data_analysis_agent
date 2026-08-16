@@ -1,0 +1,20 @@
+[
+  {
+    "name": "respondent_id",
+    "logical_type": "identifier",
+    "nullable": false,
+    "description": "问卷记录标识"
+  },
+  {
+    "name": "category_code",
+    "logical_type": "category",
+    "nullable": false,
+    "description": "分类编码"
+  },
+  {
+    "name": "amount",
+    "logical_type": "number",
+    "nullable": false,
+    "unit": "CNY"
+  }
+]
