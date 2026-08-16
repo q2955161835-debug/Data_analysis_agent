@@ -354,6 +354,8 @@ export function requireHarnessCapabilities(
 
 Headless 模板将 `@deepseek-ai/dsh-web-app` 替换为 `@deepseek-ai/dsh-headless`。Profile 与 Bundle 是两个清晰角色：前者是用户配置目录，后者是 npm patch 包；脚本不得修改上游安装目录。
 
+实施时官方 `0.1.0-rc.6` 安装闭包的自动 peer 解析会继续追踪尚未公开的包；项目因此关闭 pnpm `auto-install-peers`，并在根 lockfile 显式锁定 `@deepseek-ai/dsh`、Web/Headless Bundle 及其公开 Service Definition peer 闭包。该兼容措施不使用上游内部路径，后续由兼容矩阵随最新版复核并在上游发布闭包完整后移除。
+
 - [ ] 写 manifest 测试：Bundle 顺序错误、缺 `dsh.profile`、Web/Headless 同时启用和不存在 patch 时失败。
 - [ ] 写离线 Web/Headless 冒烟，使用 replay provider 断言启动、system prompt section、工具目录和 session 事件，不发网络请求。
 - [ ] 实现 Data Analysis plugin，只注册命名空间和系统提示骨架；M1 不实现完整业务工具。

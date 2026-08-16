@@ -34,10 +34,14 @@ function pythonStatus() {
 
 const HARNESS_SURFACES = [
   '@deepseek-ai/cordis',
+  '@deepseek-ai/dsh',
+  '@deepseek-ai/dsh-base',
+  '@deepseek-ai/dsh-headless',
   '@deepseek-ai/dsh-session',
   '@deepseek-ai/dsh-skill',
   '@deepseek-ai/dsh-tools',
   '@deepseek-ai/dsh-user-approval',
+  '@deepseek-ai/dsh-web-app',
 ]
 
 

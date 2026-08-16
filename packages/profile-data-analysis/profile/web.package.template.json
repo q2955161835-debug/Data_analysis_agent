@@ -1,0 +1,16 @@
+{
+  "name": "@data-analysis-agent/profile-installation",
+  "private": true,
+  "dependencies": {
+    "@data-analysis-agent/profile": "workspace:*"
+  },
+  "dsh": {
+    "profile": {
+      "bundles": [
+        "@deepseek-ai/dsh-base",
+        "@deepseek-ai/dsh-web-app",
+        "@data-analysis-agent/profile"
+      ]
+    }
+  }
+}
