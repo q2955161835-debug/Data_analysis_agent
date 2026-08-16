@@ -31,4 +31,25 @@ describe('core analysis, delivery, and validation skills', () => {
     expect(methods).toMatch(/参数.*非参数.*稳健/u)
     expect(methods).toMatch(/样本量|功效/u)
   })
+
+  test('econometrics-analysis makes the estimand and identification assumptions auditable', async () => {
+    const skill = await skillFile('econometrics-analysis')
+    const diagnostics = await skillFile('econometrics-analysis', 'references/diagnostics.md')
+
+    for (const operation of [
+      'econometrics.panel', 'econometrics.did', 'econometrics.iv', 'econometrics.timeseries',
+    ]) expect(skill).toContain(operation)
+    expect(skill).toMatch(/estimand/iu)
+    expect(skill).toMatch(/识别假设/u)
+    expect(skill).toMatch(/标准误|聚类/u)
+    expect(skill).toMatch(/稳健/u)
+    expect(skill).toMatch(/不得.*因果|不能.*因果/u)
+    expect(diagnostics).toMatch(/平行趋势/u)
+    expect(diagnostics).toMatch(/提前/u)
+    expect(diagnostics).toMatch(/弱工具|第一阶段/u)
+    expect(diagnostics).toMatch(/排除限制/u)
+    expect(diagnostics).toMatch(/平稳|单位根/u)
+    expect(diagnostics).toMatch(/自相关|异方差/u)
+    expect(diagnostics).toMatch(/placebo|安慰剂/iu)
+  })
 })
