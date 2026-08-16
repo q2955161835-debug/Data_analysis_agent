@@ -90,10 +90,12 @@ const capabilities = {
 }
 dispose()
 
-process.stdout.write(`${JSON.stringify({
+const output = {
   capabilities,
   unverifiedCapabilities: ['sessionFork', 'sandbox', 'structuredWorkflow'],
   surfaceVersions: Object.fromEntries(['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app', '@deepseek-ai/dsh-headless'].map(name => [name, installedVersion(name)])),
   modulePaths,
   checks: { adapterBridge: capabilities.toolsPreExecute, profileOfflineBoot: capabilities.profileBundles && profileActivated, workerTool: workerResult.status === 'ok' },
-})}\n`)
+}
+process.stdout.write(`${JSON.stringify(output)}\n`)
+if (Object.values(output.checks).some(value => value !== true)) process.exitCode = 1

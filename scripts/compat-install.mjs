@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import { compatibilityChildEnvironment } from './compat-environment.mjs'
 import { HARNESS_SURFACES } from './resolve-harness-versions.mjs'
 
 const CHANNELS = new Set(['resolved', 'previous-1', 'previous-2', 'upstream-preflight'])
@@ -50,14 +51,18 @@ function recreateChild(root, name) {
 }
 function pnpmCommand() { return process.platform === 'win32' ? 'corepack.cmd' : 'corepack' }
 function commandResult(command, args, cwd) {
-  const result = spawnSync(command, args, { cwd, encoding: 'utf8', timeout: 180_000, shell: process.platform === 'win32' })
+  const result = spawnSync(command, args, { cwd, env: compatibilityChildEnvironment(process.env), encoding: 'utf8', timeout: 180_000, shell: process.platform === 'win32' })
   return { command: [command, ...args].join(' '), exitCode: result.status ?? 1, stdout: `${result.stdout ?? ''}`.trim(), stderr: `${result.stderr ?? ''}`.trim() }
 }
 function workspaceArtifacts(projectRoot, installRoot) {
-  const artifactsRoot = recreateChild(installRoot, 'artifacts'); const build = commandResult(pnpmCommand(), ['pnpm', 'build'], projectRoot)
+  const artifactsRoot = recreateChild(installRoot, 'artifacts')
+  const userconfig = path.join(installRoot, 'pnpm-userconfig.cjs')
+  writeFileSync(userconfig, 'registry=https://registry.npmjs.org/\n', 'utf8')
+  const pnpmConfig = [`--config.userconfig=${userconfig}`]
+  const build = commandResult(pnpmCommand(), ['pnpm', ...pnpmConfig, 'build'], projectRoot)
   if (build.exitCode !== 0) return { artifactsRoot, commands: [build], artifacts: [] }
   const filters = PROJECT_PACKAGES.flatMap(([name]) => ['--filter', name])
-  const pack = commandResult(pnpmCommand(), ['pnpm', ...filters, 'pack', '--pack-destination', artifactsRoot], projectRoot)
+  const pack = commandResult(pnpmCommand(), ['pnpm', ...pnpmConfig, ...filters, 'pack', '--pack-destination', artifactsRoot], projectRoot)
   const artifacts = PROJECT_PACKAGES.map(([name, directory]) => {
     const manifest = JSON.parse(readFileSync(path.join(projectRoot, directory, 'package.json'), 'utf8'))
     return [name, path.join(artifactsRoot, `${name.slice(1).replaceAll('/', '-')}-${manifest.version}.tgz`)]
@@ -79,7 +84,8 @@ export function prepareRegistryInstall({ channel, version, projectRoot = process
   if (packaged.commands.some(item => item.exitCode !== 0)) return { installRoot, runtimeRoot, commands: packaged.commands }
   writeFileSync(path.join(runtimeRoot, 'package.json'), `${JSON.stringify(runtimeManifest(version, packaged.artifacts, projectRoot, packaged.artifactsRoot), null, 2)}\n`, 'utf8')
   copyFileSync(path.join(projectRoot, 'scripts', 'compat-isolated-probe.mjs'), path.join(runtimeRoot, 'probe.mjs')); assertRealContained(installRoot, runtimeRoot)
-  const install = commandResult(pnpmCommand(), ['pnpm', 'install', '--ignore-workspace', '--lockfile=false', '--ignore-scripts', '--config.link-workspace-packages=false'], runtimeRoot)
+  const userconfig = path.join(installRoot, 'pnpm-userconfig.cjs')
+  const install = commandResult(pnpmCommand(), ['pnpm', `--config.userconfig=${userconfig}`, 'install', '--ignore-workspace', '--lockfile=false', '--ignore-scripts', '--config.link-workspace-packages=false'], runtimeRoot)
   return { installRoot, runtimeRoot, commands: [...packaged.commands, install] }
 }
 export function installRegistryChannel(options) { return prepareRegistryInstall(options) }

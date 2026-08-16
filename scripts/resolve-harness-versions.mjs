@@ -1,6 +1,7 @@
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 
+import { compatibilityChildEnvironment } from './compat-environment.mjs'
 
 export const HARNESS_SURFACES = [
   '@deepseek-ai/dsh-base',
@@ -105,7 +106,11 @@ export function selectCompatibleVersions(catalogs, count = 3) {
 export async function fetchRegistryCatalogs(fetchImpl = fetch) {
   return Promise.all(HARNESS_SURFACES.map(async packageName => {
     const response = await fetchImpl(`https://registry.npmjs.org/${encodeURIComponent(packageName)}`)
-    if (!response.ok) throw new Error(`HARNESS_REGISTRY_REQUEST_FAILED: ${packageName} (${response.status})`)
+    if (!response.ok) {
+      const error = new Error('HARNESS_REGISTRY_REQUEST_FAILED')
+      error.status = response.status
+      throw error
+    }
     return response.json()
   }))
 }
@@ -113,7 +118,7 @@ export async function fetchRegistryCatalogs(fetchImpl = fetch) {
 
 export function readUpstreamCommit() {
   const result = spawnSync('git', ['ls-remote', 'https://github.com/deepseek-ai/deepseek-harness.git', 'HEAD'], {
-    encoding: 'utf8', timeout: 30_000,
+    encoding: 'utf8', timeout: 30_000, env: compatibilityChildEnvironment(),
   })
   const commit = /^([0-9a-f]{40})\s+HEAD$/mu.exec(result.stdout ?? '')?.[1]
   if (result.status !== 0 || commit === undefined) {

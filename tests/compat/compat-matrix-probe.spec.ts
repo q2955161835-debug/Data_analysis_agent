@@ -1,0 +1,79 @@
+import { describe, expect, test } from 'vitest'
+
+import { recordedCommand, retryRegistryResolution, safeResolutionFailure, validateProbeObservation } from '../../scripts/compat-matrix.mjs'
+
+
+const targetVersion = '0.1.0-rc.6'
+const surfaceVersions = {
+  '@deepseek-ai/dsh-base': targetVersion,
+  '@deepseek-ai/dsh-web-app': targetVersion,
+  '@deepseek-ai/dsh-headless': targetVersion,
+}
+const validObservation = {
+  capabilities: {
+    version: targetVersion,
+    profileBundles: true,
+    toolsPreExecute: true,
+    approvals: true,
+    toolsResult: true,
+    sessionEvents: true,
+    sessionFork: false,
+    skills: true,
+    monotonicToolGuard: true,
+    sandbox: false,
+    structuredWorkflow: false,
+  },
+  checks: { adapterBridge: true, profileOfflineBoot: true, workerTool: true },
+  surfaceVersions,
+  modulePaths: { adapter: 'runtime/node_modules/@data-analysis-agent/harness-adapter' },
+}
+
+describe('registry compatibility probe validation', () => {
+  test('keeps resolver failures diagnosable without retaining an arbitrary error message', () => {
+    expect(safeResolutionFailure(Object.assign(new Error('socket to a private registry failed'), { code: 'ENOTFOUND' }))).toEqual({ reasonCode: 'network-enotfound' })
+    expect(safeResolutionFailure(new Error('contains an API key-like value'))).toEqual({ reasonCode: 'registry-resolution-unavailable' })
+  })
+
+  test('retries a transient registry resolver failure before writing blocked reports', async () => {
+    let attempts = 0
+    await expect(retryRegistryResolution(async () => {
+      attempts += 1
+      if (attempts === 1) throw Object.assign(new Error('transient'), { code: 'ECONNRESET' })
+      return 'resolved'
+    })).resolves.toBe('resolved')
+    expect(attempts).toBe(2)
+  })
+
+  test('writes workspace command paths relative to the repository', () => {
+    expect(recordedCommand({ command: 'pnpm --config.userconfig=D:\\project\\try\\compat\\resolved\\pnpmrc install', exitCode: 0 }, 'D:\\project')).toEqual({
+      command: 'pnpm --config.userconfig=try/compat/resolved/pnpmrc install',
+      exitCode: 0,
+    })
+  })
+
+  test('does not accept an empty surface version record as a target version match', () => {
+    expect(validateProbeObservation({ ...validObservation, surfaceVersions: {} }, targetVersion)).toMatchObject({
+      ok: false,
+      failureCategory: 'target-version-mismatch',
+    })
+  })
+
+  test('fails closed for false checks, malformed output, and unexpected surface versions', () => {
+    expect(validateProbeObservation({ ...validObservation, checks: { ...validObservation.checks, workerTool: false } }, targetVersion)).toMatchObject({
+      ok: false,
+      failureCategory: 'project-contract-failed',
+    })
+    expect(validateProbeObservation({ ...validObservation, capabilities: null }, targetVersion)).toMatchObject({
+      ok: false,
+      failureCategory: 'project-probe-output-invalid',
+    })
+    expect(validateProbeObservation({ ...validObservation, surfaceVersions: { ...surfaceVersions, '@deepseek-ai/dsh-extra': targetVersion } }, targetVersion)).toMatchObject({
+      ok: false,
+      failureCategory: 'target-version-mismatch',
+    })
+  })
+
+  test('accepts only the complete observed contract for the exact target version', () => {
+    expect(validateProbeObservation(validObservation, targetVersion)).toEqual({ ok: true })
+  })
+})
