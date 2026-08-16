@@ -149,7 +149,7 @@ describe('revisePlan', () => {
     expect(() => parseWorkflowPlan(revised)).not.toThrow()
   })
 
-  test('routes a failed econometrics assumption to its diagnostic operation', () => {
+  test('routes failed econometrics evidence to the diagnostic-capable panel operation', () => {
     const current: WorkflowPlan = {
       schemaVersion: '1.0', taskId: 'task-econometrics-diagnostic', planVersion: 1,
       stages: [stage('S001-econometrics', 'econometrics', 'work/model.json', 'da/econometrics')],
@@ -159,12 +159,12 @@ describe('revisePlan', () => {
       registry(capability(
         'econometrics',
         ['da/econometrics-diagnostic-request'],
-        ['da/econometrics-diagnostics'],
-        ['econometrics.estimate', 'econometrics.diagnostics'],
+        ['da/econometrics'],
+        ['econometrics.panel', 'econometrics.did', 'econometrics.iv', 'econometrics.timeseries'],
       )),
     )
 
-    expect(revised.stages.at(-1)?.operation).toBe('econometrics.diagnostics')
+    expect(revised.stages.at(-1)?.operation).toBe('econometrics.panel')
   })
 
   test.each([

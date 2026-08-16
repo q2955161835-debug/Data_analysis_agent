@@ -25,7 +25,7 @@ const capabilities: CapabilityDescriptor[] = [
   },
   {
     id: 'statistics',
-    operations: ['statistics.describe'],
+    operations: ['statistics.descriptive'],
     requiredSkills: ['statistical-analysis'],
     accepts: ['application/vnd.da.clean+json'],
     produces: ['application/vnd.da.analysis+json'],
@@ -111,11 +111,11 @@ describe('compilePlan', () => {
         accepts: ['application/vnd.da.dataset+json'], produces: ['application/vnd.da.clean-dataset+json'], defaultRisks: ['read'],
       },
       {
-        id: 'statistics', operations: ['statistics.describe'], requiredSkills: [],
+        id: 'statistics', operations: ['statistics.descriptive'], requiredSkills: [],
         accepts: ['application/vnd.da.clean-dataset+json'], produces: ['application/vnd.da.statistics+json'], defaultRisks: ['read'],
       },
       {
-        id: 'econometrics', operations: ['econometrics.estimate'], requiredSkills: [],
+        id: 'econometrics', operations: ['econometrics.panel'], requiredSkills: [],
         accepts: ['application/vnd.da.clean-dataset+json'], produces: ['application/vnd.da.econometrics+json'], defaultRisks: ['read'],
       },
       {

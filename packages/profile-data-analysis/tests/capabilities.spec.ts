@@ -24,5 +24,11 @@ describe('Data Analysis capability catalog', () => {
       'quality.profile',
       'quality.clean',
     ])
+    expect(capabilities.find(item => item.id === 'econometrics')?.operations).toEqual([
+      'econometrics.panel',
+      'econometrics.did',
+      'econometrics.iv',
+      'econometrics.timeseries',
+    ])
   })
 })

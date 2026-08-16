@@ -2,6 +2,13 @@ from __future__ import annotations
 
 from .capabilities.acquisition.contracts import CrawlParams
 from .capabilities.acquisition.service import run_crawl, run_http_table
+from .capabilities.econometrics.contracts import DidParams, IvParams, PanelParams, TimeSeriesParams
+from .capabilities.econometrics.service import (
+    run_did_operation,
+    run_iv_operation,
+    run_panel_operation,
+    run_timeseries_operation,
+)
 from .capabilities.quality.contracts import QualityCleanParameters, QualityProfileParameters
 from .capabilities.quality.service import run_clean, run_profile
 from .capabilities.statistics.contracts import (
@@ -115,6 +122,24 @@ def create_default_registry() -> OperationRegistry:
                 required_skills=("statistical-analysis",),
                 default_risks=("external_code", "read", "write"),
                 handler=run_survey,
+            )
+        )
+    for operation, parameters, handler in [
+        ("econometrics.did", DidParams, run_did_operation),
+        ("econometrics.iv", IvParams, run_iv_operation),
+        ("econometrics.panel", PanelParams, run_panel_operation),
+        ("econometrics.timeseries", TimeSeriesParams, run_timeseries_operation),
+    ]:
+        registry.register(
+            OperationDefinition(
+                capability="econometrics",
+                operation=operation,
+                parameter_model=parameters,
+                input_media_types=tabular_inputs,
+                output_media_types=("application/vnd.da.econometrics+json",),
+                required_skills=("econometrics-analysis",),
+                default_risks=("external_code", "read", "write"),
+                handler=handler,
             )
         )
     return registry

@@ -67,14 +67,14 @@ def test_registry_rejects_parameter_models_that_allow_unknown_fields() -> None:
 
 def test_catalog_is_stably_sorted_and_excludes_handler_objects(tmp_path: Path) -> None:
     registry = OperationRegistry()
-    registry.register(_definition("statistics", "statistics.describe"))
+    registry.register(_definition("statistics", "statistics.descriptive"))
     registry.register(_definition("quality", "quality.profile"))
 
     catalog = registry.catalog()
 
     assert [f"{item['capability']}/{item['operation']}" for item in catalog] == [
         "quality/quality.profile",
-        "statistics/statistics.describe",
+        "statistics/statistics.descriptive",
     ]
     assert catalog[0] == {
         "capability": "quality",

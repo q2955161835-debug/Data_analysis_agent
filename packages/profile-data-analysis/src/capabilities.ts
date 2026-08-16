@@ -55,13 +55,18 @@ export function createDataAnalysisCapabilities(): CapabilityDescriptor[] {
     },
     {
       id: 'econometrics',
-      operations: ['econometrics.estimate', 'econometrics.diagnostics'],
+      operations: [
+        'econometrics.panel',
+        'econometrics.did',
+        'econometrics.iv',
+        'econometrics.timeseries',
+      ],
       requiredSkills: ['econometrics-analysis'],
       accepts: [
         'application/vnd.da.clean-dataset+json',
         'application/vnd.da.econometrics-diagnostic-request+json',
       ],
-      produces: ['application/vnd.da.econometrics+json', 'application/vnd.da.econometrics-diagnostics+json'],
+      produces: ['application/vnd.da.econometrics+json'],
       defaultRisks: ['read', 'external_code'],
     },
     {

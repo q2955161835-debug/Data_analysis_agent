@@ -153,7 +153,7 @@ describe('project', () => {
           ...plan.stages[0]!,
           id: 'S002-statistics',
           capability: 'statistics',
-          operation: 'statistics.describe',
+          operation: 'statistics.descriptive',
           dependsOn: ['S001-quality'],
           inputs: [{ path: 'work/profile.json', mediaType: 'application/json' }],
           outputs: [{ path: 'work/statistics.json', mediaType: 'application/json' }],
@@ -200,7 +200,7 @@ describe('project', () => {
         ...plan.stages,
         {
           ...plan.stages[0]!, id: 'S002-statistics', capability: 'statistics',
-          operation: 'statistics.describe', dependsOn: ['S001-quality'],
+          operation: 'statistics.descriptive', dependsOn: ['S001-quality'],
           outputs: [{ path: 'work/statistics.json', mediaType: 'application/json' }],
         },
       ],

@@ -26,6 +26,24 @@ const OPERATIONS: readonly ProfileOperationDescriptor[] = [
     ],
     defaultRisks: ['external_code', 'network', 'read', 'write'] as RiskClass[],
   })),
+  ...[
+    'econometrics.did',
+    'econometrics.iv',
+    'econometrics.panel',
+    'econometrics.timeseries',
+  ].map(operation => ({
+    capability: 'econometrics',
+    operation,
+    execution: 'worker' as const,
+    requiredSkills: ['econometrics-analysis'],
+    accepts: [
+      'application/vnd.ms-excel',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      'text/csv',
+    ],
+    produces: ['application/vnd.da.econometrics+json'],
+    defaultRisks: ['external_code', 'read', 'write'] as RiskClass[],
+  })),
   {
     capability: 'quality',
     operation: 'quality.clean',

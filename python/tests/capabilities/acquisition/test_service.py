@@ -220,12 +220,16 @@ def test_page_budget_returns_explicit_partial_warning(tmp_path: Path) -> None:
     assert json.loads(sources_path.read_text(encoding="utf-8"))["complete"] is False
 
 
-def test_default_catalog_registers_acquisition_without_removing_survey() -> None:
+def test_default_catalog_registers_acquisition_statistics_and_econometrics() -> None:
     keys = [f"{item['capability']}/{item['operation']}" for item in create_default_registry().catalog()]
 
     assert keys == [
         "acquisition/acquisition.crawl",
         "acquisition/acquisition.http_table",
+        "econometrics/econometrics.did",
+        "econometrics/econometrics.iv",
+        "econometrics/econometrics.panel",
+        "econometrics/econometrics.timeseries",
         "quality/quality.clean",
         "quality/quality.profile",
         "statistics/statistics.correlation",

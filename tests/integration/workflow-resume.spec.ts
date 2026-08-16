@@ -7,7 +7,7 @@ import { decideResume, project } from '../../packages/workflow-core/src/index.js
 const plan: WorkflowPlan = {
   schemaVersion: '1.0', taskId: '20260816-resume', planVersion: 1,
   stages: [{
-    id: 'S001-statistics', capability: 'statistics', operation: 'statistics.describe', dependsOn: [],
+    id: 'S001-statistics', capability: 'statistics', operation: 'statistics.descriptive', dependsOn: [],
     skills: [], inputs: [], outputs: [{ path: 'work/result.json', mediaType: 'application/json' }],
     risks: ['read'], acceptance: [],
   }],
