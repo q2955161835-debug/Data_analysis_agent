@@ -5,16 +5,42 @@ import { createFakeContext } from './fake-context.js'
 
 
 describe('HarnessBridge sessions, skills, and approval', () => {
-  test('observes durable session events', () => {
+  test('observes only durable correlation fields and drops reasoning or credential-shaped payloads', () => {
     const context = createFakeContext()
     const bridge = createHarnessBridge(context)
     const listener = vi.fn()
     bridge.observeSessionEvent(listener)
     const upstreamListener = context.listeners('session/event')[0] as any
 
-    upstreamListener({ id: 'session-1' }, { seq: 1, type: 'tool/result' })
+    const secret = 'session-event-secret-must-not-appear'
+    upstreamListener({ id: 'session-1' }, {
+      seq: 1,
+      eventId: 'upstream-1',
+      type: 'tool/result',
+      status: 'ok',
+      reasoning: secret,
+      data: {
+        taskId: 'task-1',
+        runId: 'run-1',
+        stageId: 'stage-1',
+        toolCallId: 'tool-1',
+        content: secret,
+        apiKey: secret,
+      },
+    })
 
-    expect(listener).toHaveBeenCalledWith('session-1', { seq: 1, type: 'tool/result' })
+    expect(listener).toHaveBeenCalledWith({
+      sessionId: 'session-1',
+      kind: 'tool/result',
+      sequence: 1,
+      eventId: 'upstream-1',
+      taskId: 'task-1',
+      runId: 'run-1',
+      stageId: 'stage-1',
+      toolCallId: 'tool-1',
+      outcome: 'ok',
+    })
+    expect(JSON.stringify(listener.mock.calls)).not.toContain(secret)
   })
 
   test('maps a project boundary event id to the upstream sequence before forking', async () => {

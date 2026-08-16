@@ -8,6 +8,7 @@ import {
   loadHarnessSkill,
   observeSessionEvents,
   requestHarnessApproval,
+  type ProjectSessionEventSummary,
 } from './sessions.js'
 import {
   observeProjectToolResult,
@@ -33,7 +34,7 @@ export interface HarnessBridge {
   addMonotonicToolGuard(guard: (call: ProjectToolCall) => ProjectMonotonicToolDecision): () => void
   addToolPolicy(policy: (call: ProjectToolCall) => Promise<ProjectToolDecision>): () => void
   observeToolResult(listener: (call: ProjectToolCall, result: unknown) => void): () => void
-  observeSessionEvent(listener: (sessionId: string, event: unknown) => void): () => void
+  observeSessionEvent(listener: (event: ProjectSessionEventSummary) => void): () => void
   listSkills(cwd: string): Promise<Array<{ name: string; description: string }>>
   loadSkill(name: string, cwd: string): Promise<{ name: string; description: string; content: string }>
   requestApproval(request: { id: string; summary: string }): Promise<'approved' | 'denied' | 'cancelled'>

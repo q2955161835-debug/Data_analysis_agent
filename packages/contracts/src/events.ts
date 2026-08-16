@@ -6,6 +6,7 @@ export type WorkflowEventType =
   | 'stage.completed'
   | 'stage.blocked'
   | 'stage.failed'
+  | 'stage.retry-requested'
   | 'tool.requested'
   | 'tool.approved'
   | 'tool.denied'

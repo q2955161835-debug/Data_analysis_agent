@@ -3,6 +3,7 @@ import path from 'node:path'
 import { Ajv, type ErrorObject, type JSONSchemaType, type ValidateFunction } from 'ajv'
 
 import type { ArtifactRef, WorkflowPlan } from './workflow.js'
+import type { WorkflowEvent } from './events.js'
 import type { WorkerRequest, WorkerResponse } from './worker.js'
 
 
@@ -85,6 +86,39 @@ export const workflowPlanSchema: JSONSchemaType<WorkflowPlan> = {
     },
   },
 }
+
+export const workflowEventSchema = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['schemaVersion', 'eventId', 'taskId', 'runId', 'type', 'occurredAt', 'payload'],
+  properties: {
+    schemaVersion: { type: 'string', const: '1.0' },
+    eventId: { type: 'string', minLength: 1 },
+    taskId: { type: 'string', minLength: 1 },
+    runId: { type: 'string', minLength: 1 },
+    stageId: { type: 'string', nullable: true, minLength: 1 },
+    type: {
+      type: 'string',
+      enum: [
+        'plan.proposed',
+        'plan.approved',
+        'plan.revised',
+        'stage.started',
+        'stage.completed',
+        'stage.blocked',
+        'stage.failed',
+        'stage.retry-requested',
+        'tool.requested',
+        'tool.approved',
+        'tool.denied',
+        'artifact.published',
+        'delivery.approved',
+      ],
+    },
+    occurredAt: { type: 'string', minLength: 1 },
+    payload: { type: 'object', required: [], additionalProperties: true },
+  },
+} as const
 
 const workerIssueSchema = {
   type: 'object',
@@ -185,6 +219,7 @@ export class ContractValidationError extends Error {
 
 const ajv = new Ajv({ allErrors: true, strict: true })
 const validateWorkflow = ajv.compile(workflowPlanSchema)
+const validateWorkflowEvent = ajv.compile<WorkflowEvent>(workflowEventSchema)
 const validateWorkerRequest = ajv.compile(workerRequestSchema)
 const validateWorkerResponse = ajv.compile<WorkerResponse>(workerResponseSchema)
 
@@ -233,6 +268,18 @@ export function parseWorkflowPlan(value: unknown): WorkflowPlan {
   assertSchema(validateWorkflow, value)
   assertPlanPaths(value)
   assertAcyclic(value)
+  return value
+}
+
+export function parseWorkflowEvent(value: unknown): WorkflowEvent {
+  assertSchema(validateWorkflowEvent, value)
+  const timestamp = new Date(value.occurredAt)
+  if (Number.isNaN(timestamp.getTime()) || timestamp.toISOString() !== value.occurredAt) {
+    throw new ContractValidationError(
+      'CONTRACT_SCHEMA_INVALID',
+      'Workflow event occurredAt must be a canonical UTC ISO-8601 timestamp',
+    )
+  }
   return value
 }
 

@@ -1,10 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import {
-  mkdir,
   open,
   readFile,
   readdir,
-  realpath,
   rename,
   rm,
   writeFile,
@@ -15,6 +13,7 @@ import type { WorkflowPlan } from '@data-analysis-agent/contracts'
 
 import { WorkflowCoreError, workflowError } from './errors.js'
 import { validatePlan } from './plan-validator.js'
+import { ensureContainedDirectory, resolveWorkflowStorage } from './storage-paths.js'
 
 
 interface StoredPlan {
@@ -24,11 +23,6 @@ interface StoredPlan {
   reason: string
   appendedAt: string
   plan: WorkflowPlan
-}
-
-
-function contained(realRoot: string, candidate: string): boolean {
-  return candidate === realRoot || candidate.startsWith(`${realRoot}${path.sep}`)
 }
 
 
@@ -74,23 +68,8 @@ export class PlanStore {
   }
 
   async #planRoot(): Promise<string> {
-    const realTaskRoot = await realpath(this.#taskRoot).catch(() => {
-      workflowError('PLAN_STORE_TASK_ROOT_MISSING', 'task root must already exist', { taskRoot: this.#taskRoot })
-    })
-    const workRoot = path.join(this.#taskRoot, 'work')
-    const realWorkRoot = await realpath(workRoot).catch(() => {
-      workflowError('PLAN_STORE_WORK_ROOT_MISSING', 'task work directory must already exist', { workRoot })
-    })
-    if (!contained(realTaskRoot, realWorkRoot)) {
-      workflowError('PLAN_STORE_REPARSE_ESCAPE', 'task work directory resolves outside the task root', { workRoot })
-    }
-    const planRoot = path.join(workRoot, 'workflow', 'plans')
-    await mkdir(planRoot, { recursive: true })
-    const realPlanRoot = await realpath(planRoot)
-    if (!contained(realTaskRoot, realPlanRoot)) {
-      workflowError('PLAN_STORE_REPARSE_ESCAPE', 'plan directory resolves outside the task root', { planRoot })
-    }
-    return planRoot
+    const storage = await resolveWorkflowStorage(this.#taskRoot)
+    return ensureContainedDirectory(storage.taskRoot, path.join(storage.workflowRoot, 'plans'))
   }
 
   async #storedHistory(taskId: string): Promise<StoredPlan[]> {

@@ -29,14 +29,70 @@ function disposer(value: unknown): Disposer {
 }
 
 
+export interface ProjectSessionEventSummary {
+  sessionId: string
+  kind: string
+  sequence?: number
+  eventId?: string
+  taskId?: string
+  runId?: string
+  stageId?: string
+  toolCallId?: string
+  outcome?: 'ok' | 'error' | 'blocked' | 'approved' | 'denied' | 'cancelled' | 'completed' | 'failed'
+}
+
+
+function safeIdentifier(value: unknown): string | undefined {
+  return typeof value === 'string' && /^[A-Za-z0-9._:-]{1,128}$/u.test(value) ? value : undefined
+}
+
+
+function safeEventKind(value: unknown): string | undefined {
+  return typeof value === 'string' && /^[A-Za-z0-9._:/-]{1,128}$/u.test(value) ? value : undefined
+}
+
+
+function eventSummary(sessionId: string, event: unknown): ProjectSessionEventSummary {
+  const source = record(event) ?? {}
+  const data = record(source.data) ?? {}
+  const sequence = Number.isSafeInteger(source.seq) ? source.seq as number : undefined
+  const outcomeValue = [source.status, data.status].find(value => typeof value === 'string')
+  const allowedOutcomes = new Set([
+    'ok', 'error', 'blocked', 'approved', 'denied', 'cancelled', 'completed', 'failed',
+  ])
+  const outcome = typeof outcomeValue === 'string' && allowedOutcomes.has(outcomeValue)
+    ? outcomeValue as ProjectSessionEventSummary['outcome']
+    : undefined
+  const summary: ProjectSessionEventSummary = {
+    sessionId,
+    kind: safeEventKind(source.type) ?? 'unknown',
+    ...(sequence === undefined ? {} : { sequence }),
+  }
+  const eventId = safeIdentifier(source.eventId) ?? safeIdentifier(data.eventId)
+  const taskId = safeIdentifier(source.taskId) ?? safeIdentifier(data.taskId)
+  const runId = safeIdentifier(source.runId) ?? safeIdentifier(data.runId)
+  const stageId = safeIdentifier(source.stageId) ?? safeIdentifier(data.stageId)
+  const toolCallId = safeIdentifier(source.toolCallId) ?? safeIdentifier(data.toolCallId)
+  return {
+    ...summary,
+    ...(eventId === undefined ? {} : { eventId }),
+    ...(taskId === undefined ? {} : { taskId }),
+    ...(runId === undefined ? {} : { runId }),
+    ...(stageId === undefined ? {} : { stageId }),
+    ...(toolCallId === undefined ? {} : { toolCallId }),
+    ...(outcome === undefined ? {} : { outcome }),
+  }
+}
+
+
 export function observeSessionEvents(
   context: unknown,
-  listener: (sessionId: string, event: unknown) => void,
+  listener: (event: ProjectSessionEventSummary) => void,
 ): Disposer {
   const on = functionAt(context, 'on')
   return disposer(on('session/event', (session: unknown, event: unknown) => {
-    const sessionId = record(session)?.id
-    listener(typeof sessionId === 'string' ? sessionId : 'unknown', event)
+    const sessionId = safeIdentifier(record(session)?.id) ?? 'unknown'
+    listener(eventSummary(sessionId, event))
   }))
 }
 
