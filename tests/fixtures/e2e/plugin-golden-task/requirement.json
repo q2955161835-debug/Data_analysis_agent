@@ -1,0 +1,48 @@
+{
+  "schemaVersion": "1.0",
+  "taskId": "20260816-plugin-golden",
+  "objective": "根据经营指标生成经过独立验证和明确批准的候选交付",
+  "availableInputs": [
+    { "path": "input/metrics.csv", "mediaType": "text/csv" }
+  ],
+  "requestedOutputs": [
+    { "path": "work/shared/enterprise-kpi.json", "mediaType": "application/vnd.da.enterprise-analysis+json" },
+    { "path": "output/final/v001", "mediaType": "application/vnd.da.final-artifact" }
+  ],
+  "constraints": ["离线执行", "final 只能在 validation 与精确批准后写入"],
+  "acceptance": [
+    { "id": "A1", "description": "候选交付经过独立验证和精确批准后才能发布" }
+  ],
+  "kpiParameters": {
+    "definitions": [
+      {
+        "id": "revenue",
+        "label": "收入",
+        "numerator_field": "revenue",
+        "aggregation": "sum",
+        "dimensions": ["period"],
+        "unit": "CNY"
+      }
+    ]
+  },
+  "deliveryParameters": {
+    "title": "离线经营指标候选报告",
+    "language": "zh-CN",
+    "formats": ["docx"],
+    "includeReproducibility": true,
+    "sections": [
+      {
+        "kind": "narrative",
+        "title": "指标说明",
+        "sourceArtifacts": ["work/stages/S001-enterprise/runs/run-kpi/analysis.json"],
+        "fields": ["operation"]
+      },
+      {
+        "kind": "table",
+        "title": "收入指标",
+        "sourceArtifacts": ["work/stages/S001-enterprise/runs/run-kpi/metric-table.csv"],
+        "fields": ["period", "value"]
+      }
+    ]
+  }
+}
