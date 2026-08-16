@@ -3,20 +3,24 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from time import perf_counter
 
+from pydantic import ValidationError
+
 from .contracts import WorkerRequest, WorkerResponse
 from .errors import WorkerFailure
+from .registry import OperationDefinition, OperationRegistry
 
 
 OperationKey = tuple[str, str]
 OperationHandler = Callable[[WorkerRequest], WorkerResponse]
-DEFAULT_OPERATIONS: dict[OperationKey, OperationHandler] = {}
+DEFAULT_OPERATIONS: OperationRegistry | None = None
 
 
-def _default_operations() -> Mapping[OperationKey, OperationHandler]:
-    if not DEFAULT_OPERATIONS:
-        from .capabilities.statistics.service import run_survey
+def _default_operations() -> OperationRegistry:
+    global DEFAULT_OPERATIONS
+    if DEFAULT_OPERATIONS is None:
+        from .operations import create_default_registry
 
-        DEFAULT_OPERATIONS[("statistics", "survey.analyze")] = run_survey
+        DEFAULT_OPERATIONS = create_default_registry()
     return DEFAULT_OPERATIONS
 
 
@@ -54,19 +58,59 @@ def _error_response(
 def run(
     request: WorkerRequest,
     *,
-    operations: Mapping[OperationKey, OperationHandler] | None = None,
+    operations: Mapping[OperationKey, OperationHandler] | OperationRegistry | None = None,
 ) -> WorkerResponse:
     started = perf_counter()
     registry = _default_operations() if operations is None else operations
-    handler = registry.get((request.capability, request.operation))
-    if handler is None:
-        return _error_response(
-            code="WORKER_OPERATION_UNSUPPORTED",
-            message="The requested worker operation is not registered",
-            retryable=False,
-            elapsed_ms=_elapsed_ms(started),
-            details={"capability": request.capability, "operation": request.operation},
-        )
+    definition: OperationDefinition | None = None
+    if isinstance(registry, OperationRegistry):
+        try:
+            definition = registry.get(request.capability, request.operation)
+        except KeyError:
+            return _error_response(
+                code="WORKER_OPERATION_UNSUPPORTED",
+                message="The requested worker operation is not registered",
+                retryable=False,
+                elapsed_ms=_elapsed_ms(started),
+                details={"capability": request.capability, "operation": request.operation},
+            )
+        try:
+            definition.parameter_model.model_validate(request.parameters)
+        except ValidationError as exc:
+            return _error_response(
+                code="WORKER_PARAMETERS_INVALID",
+                message="The requested worker operation parameters are invalid",
+                retryable=False,
+                elapsed_ms=_elapsed_ms(started),
+                details={"errors": exc.errors(include_url=False, include_input=False)},
+            )
+        unsupported_inputs = [
+            {"path": item.path, "mediaType": item.media_type}
+            for item in request.inputs
+            if item.media_type not in definition.input_media_types
+        ]
+        if unsupported_inputs:
+            return _error_response(
+                code="WORKER_INPUT_MEDIA_TYPE_UNSUPPORTED",
+                message="One or more worker inputs use an unsupported media type",
+                retryable=False,
+                elapsed_ms=_elapsed_ms(started),
+                details={
+                    "inputs": unsupported_inputs,
+                    "supportedMediaTypes": sorted(definition.input_media_types),
+                },
+            )
+        handler = definition.handler
+    else:
+        handler = registry.get((request.capability, request.operation))
+        if handler is None:
+            return _error_response(
+                code="WORKER_OPERATION_UNSUPPORTED",
+                message="The requested worker operation is not registered",
+                retryable=False,
+                elapsed_ms=_elapsed_ms(started),
+                details={"capability": request.capability, "operation": request.operation},
+            )
 
     try:
         response = handler(request)
@@ -87,6 +131,23 @@ def run(
         )
 
     elapsed_ms = _elapsed_ms(started)
+    if definition is not None:
+        unsupported_outputs = [
+            {"path": artifact.path, "mediaType": artifact.media_type}
+            for artifact in response.artifacts
+            if artifact.media_type not in definition.output_media_types
+        ]
+        if unsupported_outputs:
+            return _error_response(
+                code="WORKER_OUTPUT_MEDIA_TYPE_UNSUPPORTED",
+                message="One or more worker outputs use an undeclared media type",
+                retryable=False,
+                elapsed_ms=elapsed_ms,
+                details={
+                    "artifacts": unsupported_outputs,
+                    "declaredMediaTypes": sorted(definition.output_media_types),
+                },
+            )
     if elapsed_ms > request.limits.timeout_seconds * 1000:
         return _error_response(
             code="WORKER_TIMEOUT",

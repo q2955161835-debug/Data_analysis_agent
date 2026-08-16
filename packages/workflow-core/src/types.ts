@@ -26,6 +26,17 @@ export interface CapabilityDescriptor {
 }
 
 
+export interface OperationRouteDescriptor {
+  capability: string
+  operation: string
+  execution: 'worker' | 'harness-tool'
+  requiredSkills: string[]
+  accepts: string[]
+  produces: string[]
+  defaultRisks: RiskClass[]
+}
+
+
 export interface ReplanRequest {
   current: WorkflowPlan
   completedStageIds: string[]
