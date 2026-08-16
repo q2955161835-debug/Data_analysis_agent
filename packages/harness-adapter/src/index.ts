@@ -23,6 +23,7 @@ import {
 
 
 export * from './capabilities.js'
+export * from './credentials.js'
 export * from './sessions.js'
 export * from './tools.js'
 export * from './version.js'

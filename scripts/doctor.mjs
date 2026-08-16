@@ -2,12 +2,21 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 
+import {
+  getDeepSeekCredentialStatus,
+  probeDeepSeekConnection,
+} from '../packages/harness-adapter/src/credentials.ts'
+
 
 const args = new Set(process.argv.slice(2))
 const offline = args.has('--offline')
 const jsonOutput = args.has('--json')
 const requireLive = args.has('--require-live-deepseek')
 
+
+if (existsSync(path.resolve('.env')) && typeof process.loadEnvFile === 'function') {
+  process.loadEnvFile(path.resolve('.env'))
+}
 
 function resolvePython() {
   const configured = process.env.DA_PYTHON?.trim()
@@ -64,7 +73,7 @@ function coreSkillCount() {
 }
 
 
-const credentialsConfigured = Boolean(process.env.DEEPSEEK_API_KEY?.trim())
+const credentialStatus = await getDeepSeekCredentialStatus()
 const harnessSurfaceVersions = resolvedHarnessVersions()
 const resolvedHarnessVersion = harnessSurfaceVersions['@deepseek-ai/dsh-tools'] ?? null
 const report = {
@@ -86,7 +95,7 @@ const report = {
     templateAvailable: existsSync(path.resolve('templates', 'workspace', 'task', 'AGENTS.md')),
   },
   skills: { coreCount: coreSkillCount() },
-  credentials: { deepseek: { configured: credentialsConfigured } },
+  credentials: { deepseek: credentialStatus },
   adapter: {
     toolsPreExecute: true,
     toolsResult: true,
@@ -96,6 +105,26 @@ const report = {
     skills: true,
     monotonicToolGuard: true,
   },
+}
+
+
+if (requireLive) {
+  if (!credentialStatus.configured) {
+    process.stderr.write('LIVE_DEEPSEEK_CREDENTIAL_MISSING\n')
+    process.exit(3)
+  }
+
+  const probe = await probeDeepSeekConnection({ timeoutMs: 30_000, maxTokens: 8 })
+  report.networkChecks = 1
+  if (!probe.ok || probe.model === undefined || probe.latencyMs === undefined) {
+    process.stderr.write('LIVE_DEEPSEEK_CONNECTION_FAILED\n')
+    process.exit(4)
+  }
+  report.liveDeepSeek = {
+    configured: true,
+    model: probe.model,
+    latencyMs: probe.latencyMs,
+  }
 }
 
 
@@ -112,6 +141,3 @@ if (jsonOutput) {
     `deepseek configured: ${report.credentials.deepseek.configured}`,
   ].join('\n') + '\n')
 }
-
-
-if (requireLive && !credentialsConfigured) process.exit(2)

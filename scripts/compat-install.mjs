@@ -13,6 +13,11 @@ const PROJECT_PACKAGES = [
   ['@data-analysis-agent/policies', 'packages/policies'], ['@data-analysis-agent/skills-runtime', 'packages/skills-runtime'],
   ['@data-analysis-agent/tools', 'packages/tools'], ['@data-analysis-agent/profile', 'packages/profile-data-analysis'],
 ]
+export const ADAPTER_HARNESS_DEPENDENCIES = [
+  '@deepseek-ai/dsh-credentials',
+  '@deepseek-ai/dsh-llm',
+  '@deepseek-ai/dsh-llm-deepseek',
+]
 
 function contained(root, candidate) {
   const relative = path.relative(root, candidate)
@@ -69,14 +74,14 @@ function workspaceArtifacts(projectRoot, installRoot) {
   })
   return { artifactsRoot, commands: [build, pack], artifacts }
 }
-function runtimeManifest(version, artifacts, projectRoot, artifactsRoot) {
+export function runtimeManifest(version, artifacts, projectRoot, artifactsRoot) {
   const rootManifest = JSON.parse(readFileSync(path.join(projectRoot, 'package.json'), 'utf8')); const cordisVersion = rootManifest.devDependencies?.['@deepseek-ai/cordis']
   if (typeof cordisVersion !== 'string') throw new Error('COMPAT_CORDIS_VERSION_MISSING')
   const runtimeRoot = path.join(artifactsRoot, '..', 'runtime')
   const projectDependencies = Object.fromEntries(artifacts.map(([name, artifact]) => [name, `file:${path.relative(runtimeRoot, artifact).replaceAll('\\', '/')}`]))
   return { name: 'data-analysis-harness-compat-runtime', private: true, type: 'module', packageManager: 'pnpm@10.23.0', pnpm: { overrides: projectDependencies }, dependencies: {
     ...projectDependencies,
-    ...Object.fromEntries(HARNESS_SURFACES.map(packageName => [packageName, version])), '@deepseek-ai/cordis': cordisVersion,
+    ...Object.fromEntries([...HARNESS_SURFACES, ...ADAPTER_HARNESS_DEPENDENCIES].map(packageName => [packageName, version])), '@deepseek-ai/cordis': cordisVersion,
   } }
 }
 export function prepareRegistryInstall({ channel, version, projectRoot = process.cwd() }) {

@@ -64,6 +64,7 @@ describe('legacy removal', () => {
       'DA_WORKER_TIMEOUT_SEC',
       'DA_WORKER_MAX_OUTPUT_BYTES',
       'DEEPSEEK_API_KEY',
+      'DEEPSEEK_BASE_URL',
     ])
   })
 

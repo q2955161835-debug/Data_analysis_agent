@@ -1,0 +1,125 @@
+import { createServer } from 'node:http'
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { spawn, spawnSync } from 'node:child_process'
+import path from 'node:path'
+
+import { describe, expect, test } from 'vitest'
+
+
+function runDoctor(args: string[], env: NodeJS.ProcessEnv): Promise<{ status: number | null; stdout: string; stderr: string }> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [path.resolve('scripts/doctor.mjs'), ...args], {
+      env,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
+    let stdout = ''
+    let stderr = ''
+    child.stdout.setEncoding('utf8').on('data', chunk => { stdout += chunk })
+    child.stderr.setEncoding('utf8').on('data', chunk => { stderr += chunk })
+    child.once('error', reject)
+    child.once('exit', status => resolve({ status, stdout, stderr }))
+  })
+}
+
+
+describe('live DeepSeek preflight', () => {
+  test('fails closed on an unreachable local provider without serializing the environment value', () => {
+    const sentinel = 'deepseek-preflight-sentinel-must-not-leak'
+    const result = spawnSync(process.execPath, [path.resolve('scripts/doctor.mjs'), '--require-live-deepseek'], {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        DEEPSEEK_API_KEY: sentinel,
+        DEEPSEEK_BASE_URL: 'http://127.0.0.1:1',
+      },
+    })
+
+    expect(result.status).toBe(4)
+    expect(`${result.stdout}${result.stderr}`).toContain('LIVE_DEEPSEEK_CONNECTION_FAILED')
+    expect(`${result.stdout}${result.stderr}`).not.toContain(sentinel)
+  })
+
+  test('reports a missing credential with its dedicated exit code', () => {
+    const result = spawnSync(process.execPath, [path.resolve('scripts/doctor.mjs'), '--require-live-deepseek'], {
+      encoding: 'utf8',
+      env: { ...process.env, DEEPSEEK_API_KEY: '' },
+    })
+
+    expect(result.status).toBe(3)
+    expect(`${result.stdout}${result.stderr}`).toContain('LIVE_DEEPSEEK_CREDENTIAL_MISSING')
+  })
+
+  test('reports only safe model and latency facts after one successful official-adapter request', async () => {
+    const sentinel = ['deepseek', 'preflight', 'success', 'sentinel'].join('-')
+    let calls = 0
+    let requestBody = ''
+    const server = createServer((request, response) => {
+      calls += 1
+      request.setEncoding('utf8')
+      request.on('data', chunk => { requestBody += chunk })
+      request.on('end', () => {
+        response.writeHead(200, { 'content-type': 'text/event-stream' })
+        response.end([
+          'data: {"choices":[{"delta":{"content":"ok"},"finish_reason":null}]}',
+          '',
+          'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}',
+          '',
+          'data: [DONE]',
+          '',
+          '',
+        ].join('\n'))
+      })
+    })
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject)
+      server.listen(0, '127.0.0.1', resolve)
+    })
+    try {
+      const address = server.address()
+      if (address === null || typeof address === 'string') throw new Error('test server has no TCP address')
+      const result = await runDoctor(['--require-live-deepseek', '--json'], {
+        ...process.env,
+        DEEPSEEK_API_KEY: sentinel,
+        DEEPSEEK_BASE_URL: `http://127.0.0.1:${address.port}`,
+      })
+
+      expect(result.status, `${result.stderr}; calls=${calls}; requestBytes=${requestBody.length}`).toBe(0)
+      expect(`${result.stdout}${result.stderr}`).not.toContain(sentinel)
+      const report = JSON.parse(result.stdout) as {
+        networkChecks: number
+        liveDeepSeek: { configured: boolean; model: string; latencyMs: number }
+      }
+      expect(report.networkChecks).toBe(1)
+      expect(report.liveDeepSeek).toMatchObject({ configured: true, model: 'deepseek-v4-flash' })
+      expect(report.liveDeepSeek.latencyMs).toBeGreaterThanOrEqual(0)
+      expect(calls).toBe(1)
+      const body = JSON.parse(requestBody) as { max_tokens?: number; tools?: unknown; messages?: Array<{ role?: string }> }
+      expect(body.max_tokens).toBe(8)
+      expect(body.tools).toBeUndefined()
+      expect(body.messages).toEqual(expect.arrayContaining([expect.objectContaining({ role: 'user' })]))
+    } finally {
+      await new Promise<void>(resolve => server.close(() => resolve()))
+    }
+  })
+
+  test('secret scanner reports only the matching file and safe rule name', () => {
+    const sentinel = ['secret', 'scanner', 'sentinel', Date.now()].join('-')
+    const fixtureRoot = path.resolve('try', 'secret-scan-test')
+    const fixture = path.join(fixtureRoot, 'synthetic.log')
+    mkdirSync(fixtureRoot, { recursive: true })
+    writeFileSync(fixture, `unsafe=${sentinel}\n`, 'utf8')
+    try {
+      const result = spawnSync(process.execPath, [path.resolve('scripts/assert-no-secret-leak.mjs')], {
+        encoding: 'utf8',
+        env: { ...process.env, DEEPSEEK_API_KEY: '', SECRET_SCAN_SENTINEL: sentinel },
+      })
+      const output = `${result.stdout}${result.stderr}`
+      expect(result.status).toBe(1)
+      expect(output).toContain('exact-secret')
+      expect(output).toContain('try/secret-scan-test/synthetic.log')
+      expect(output).not.toContain(sentinel)
+    } finally {
+      rmSync(fixtureRoot, { recursive: true, force: true })
+    }
+  })
+})

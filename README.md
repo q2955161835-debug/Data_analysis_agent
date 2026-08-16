@@ -22,11 +22,13 @@ python -m venv .venv
 corepack pnpm build
 ```
 
-复制环境变量假账本只用于维护变量名与本地配置。`.env` 已被 Git 忽略；开发脚本不会解析或回显其中的 Key。
+复制环境变量假账本只用于维护变量名与本地配置。`.env` 已被 Git 忽略；Live Doctor 会在本机读取它，但只报告配置状态、模型和延迟，不回显 Key。
 
 ```powershell
 Copy-Item .env.example .env
 ```
+
+真实验收请使用专用、可撤销的 DeepSeek 测试 Key，只写入本机 `.env` 的空占位项或 Harness Web 的 Credential Service。不要把 Key 复制到聊天、README、测试夹具、日志或任务输入。可选兼容端点同样只在本机 `.env` 配置；留空时使用官方 Provider 默认地址。
 
 `DSH_HOME` 是 Harness 官方运行目录。必须在当前终端显式设置为非系统盘路径，防止工具默认写入 C 盘：
 
@@ -100,10 +102,17 @@ corepack pnpm test:python
 corepack pnpm typecheck
 corepack pnpm build
 corepack pnpm run doctor --offline
+corepack pnpm assert:no-secret-leak
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\acceptance-offline.ps1
 ```
 
 这些命令不调用真实模型。真实 DeepSeek E2E 属于 M4 硬门禁：执行前必须由用户在本地配置专用测试 API；未配置时不得以假模型或无 API 结果冒充真实验收。
+
+配置完成后先执行最小真实连接门禁；该命令只进行一次、最多 8 token 的官方 DeepSeek Provider 请求，成功仅报告 `configured`、实际模型标识和延迟，缺凭据/连接失败分别返回稳定的非零退出码：
+
+```powershell
+corepack pnpm run doctor --require-live-deepseek
+```
 
 ## 目录结构
 
