@@ -46,7 +46,15 @@ def publish_directory(
         )
     output = resolve_in_task(task_root, normalized)
     if output.exists():
-        raise WorkerFailure("WORKER_OUTPUT_EXISTS", "The requested run output already exists")
+        if output.is_dir():
+            entries = list(output.iterdir())
+            if len(entries) == 1 and entries[0].name == ".gitkeep" and entries[0].is_file() and not entries[0].is_symlink():
+                entries[0].unlink()
+                output.rmdir()
+            else:
+                raise WorkerFailure("WORKER_OUTPUT_EXISTS", "The requested run output already exists")
+        else:
+            raise WorkerFailure("WORKER_OUTPUT_EXISTS", "The requested run output already exists")
     output.parent.mkdir(parents=True, exist_ok=True)
     staging = output.with_name(f".{output.name}.{uuid4().hex}.staging")
     staging.mkdir()

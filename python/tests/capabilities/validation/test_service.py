@@ -37,6 +37,9 @@ def test_validation_writes_manifest_bound_evidence_and_candidate_change_invalida
     manifest_bytes = (json.dumps(manifest) + "\n").encode()
     manifest_path = candidate / "manifest.json"
     manifest_path.write_bytes(manifest_bytes)
+    acceptance = tmp_path / "output" / "acceptance"
+    acceptance.mkdir(parents=True)
+    (acceptance / ".gitkeep").write_text("", encoding="utf-8")
 
     response = run(_request(tmp_path))
 
@@ -45,6 +48,7 @@ def test_validation_writes_manifest_bound_evidence_and_candidate_change_invalida
     evidence = json.loads(evidence_path.read_text(encoding="utf-8"))
     assert evidence["status"] == "passed"
     assert evidence["candidateManifestSha256"] == _hash(manifest_bytes)
+    assert not (acceptance / ".gitkeep").exists()
     report.write_text("total 31", encoding="utf-8")
     assert _hash(manifest_bytes) != _hash(manifest_path.read_bytes()) or report.read_text(encoding="utf-8") != "total 30"
 
