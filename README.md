@@ -30,6 +30,8 @@ Copy-Item .env.example .env
 
 ```powershell
 $env:DSH_HOME = 'D:\29551\deepseek-harness'
+$env:DA_WORKSPACE_ROOT = 'D:\29551\数据分析工作区'
+$env:DA_PROJECT_ROOT = (Resolve-Path '.').Path
 ```
 
 ## 安装和启动 Profile
@@ -59,7 +61,7 @@ DSH_HOME=/mnt/d/deepseek-harness ./scripts/dev.sh --profile data-analysis-headle
 
 ## 多任务工作区
 
-新任务必须指定工作区，命令不会默默写入仓库或用户主目录：
+Profile 和新任务命令都必须显式指定同一个工作区，命令不会默默写入仓库或用户主目录。开发期 `DA_PROJECT_ROOT` 用于定位签入仓库的内置 Skills 与 Python Worker；正式包完成后由包内资源替代：
 
 ```powershell
 corepack pnpm task:new -- --workspace 'D:\29551\数据分析工作区' --date 20260816 --slug survey-smoke --title '问卷分析冒烟'

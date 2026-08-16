@@ -58,6 +58,8 @@ describe('legacy removal', () => {
     expect(configuredKeys).toEqual([
       'DA_HARNESS_PROFILE',
       'DA_HARNESS_COMPAT_CHANNEL',
+      'DA_WORKSPACE_ROOT',
+      'DA_PROJECT_ROOT',
       'DA_PYTHON',
       'DA_WORKER_TIMEOUT_SEC',
       'DA_WORKER_MAX_OUTPUT_BYTES',

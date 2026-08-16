@@ -1,11 +1,16 @@
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
+import path from 'node:path'
 
 import {
   createHarnessBridge,
   requireHarnessCapabilities,
-  type HarnessBridge,
 } from '@data-analysis-agent/harness-adapter'
+import { installWorkspaceHarnessPolicyPlugin, type RiskClass } from '@data-analysis-agent/policies'
+import { installSkillsRuntimePlugin } from '@data-analysis-agent/skills-runtime'
+import { createSubprocessWorkerExecutor, installDataAnalysisTools } from '@data-analysis-agent/tools'
+import { EventStore, project, type WorkflowState } from '@data-analysis-agent/workflow-core'
+import { containedPath, validateTaskId } from '@data-analysis-agent/workspace'
 import { DEFAULT_SCHEMA, load, Type } from 'js-yaml'
 
 import { DATA_ANALYSIS_PROMPT_SECTION } from './system-prompt.js'
@@ -18,6 +23,13 @@ type UnknownRecord = Record<string, unknown>
 
 export const name = 'data-analysis-profile'
 export const inject = ['systemPrompt', 'tools', 'sessions', 'skills', 'approval']
+
+
+export interface ProfileRuntimeConfiguration {
+  workspaceRoot: string
+  projectRoot: string
+  pythonCommand: string
+}
 
 
 function record(value: unknown): UnknownRecord | undefined {
@@ -33,13 +45,52 @@ function addPromptSection(context: unknown): Disposer {
 }
 
 
-function activateSafetySeams(bridge: HarnessBridge): Disposer[] {
-  return [
-    bridge.addMonotonicToolGuard(() => ({ kind: 'allow' })),
-    bridge.addToolPolicy(async () => ({ kind: 'allow' })),
-    bridge.observeToolResult(() => {}),
-    bridge.observeSessionEvent(() => {}),
-  ]
+function configuredString(source: UnknownRecord | undefined, key: string, environment: string | undefined): string | undefined {
+  const configured = source?.[key]
+  if (typeof configured === 'string' && configured.trim() !== '') return configured.trim()
+  return environment?.trim() === '' ? undefined : environment?.trim()
+}
+
+
+function runtimeConfiguration(context: unknown): ProfileRuntimeConfiguration {
+  const configured = record(record(context)?.dataAnalysis)
+  const workspaceRootValue = configuredString(configured, 'workspaceRoot', process.env.DA_WORKSPACE_ROOT)
+  if (workspaceRootValue === undefined || !path.isAbsolute(workspaceRootValue)) {
+    throw new Error('PROFILE_WORKSPACE_ROOT_REQUIRED: configure an absolute DA_WORKSPACE_ROOT')
+  }
+  const projectRootValue = configuredString(configured, 'projectRoot', process.env.DA_PROJECT_ROOT) ?? process.cwd()
+  if (!path.isAbsolute(projectRootValue)) {
+    throw new Error('PROFILE_PROJECT_ROOT_INVALID: DA_PROJECT_ROOT must be absolute')
+  }
+  const projectRoot = path.resolve(projectRootValue)
+  const defaultPython = path.join(
+    projectRoot,
+    '.venv',
+    process.platform === 'win32' ? path.join('Scripts', 'python.exe') : path.join('bin', 'python'),
+  )
+  const pythonCommand = configuredString(configured, 'pythonCommand', process.env.DA_PYTHON)
+    ?? (existsSync(defaultPython) ? defaultPython : process.platform === 'win32' ? 'python' : 'python3')
+  return {
+    workspaceRoot: path.resolve(workspaceRootValue),
+    projectRoot,
+    pythonCommand,
+  }
+}
+
+
+function taskBoundary(configuration: ProfileRuntimeConfiguration): (taskId: string) => string {
+  return (taskId) => {
+    try { validateTaskId(taskId) }
+    catch { throw new Error('PROFILE_TASK_ID_INVALID') }
+    return containedPath(configuration.workspaceRoot, 'tasks', taskId)
+  }
+}
+
+
+async function workflowState(taskRootFor: (taskId: string) => string, taskId: string): Promise<WorkflowState> {
+  const events = []
+  for await (const event of new EventStore(taskRootFor(taskId)).read(taskId)) events.push(event)
+  return project(events)
 }
 
 
@@ -52,7 +103,37 @@ export async function apply(context: unknown): Promise<Disposer> {
     'sessionEvents',
     'skills',
   ])
-  const disposers = [addPromptSection(context), ...activateSafetySeams(bridge)]
+  const configuration = runtimeConfiguration(context)
+  const taskRootFor = taskBoundary(configuration)
+  const getState = (taskId: string) => workflowState(taskRootFor, taskId)
+  const executeWorker = createSubprocessWorkerExecutor({
+    command: configuration.pythonCommand,
+    pythonModuleRoot: path.join(configuration.projectRoot, 'python'),
+    taskRootFor,
+  })
+  const disposers: Disposer[] = []
+  try {
+    disposers.push(addPromptSection(context))
+    disposers.push(installWorkspaceHarnessPolicyPlugin(bridge, { taskRootFor, getState }))
+    const installedSkills = installSkillsRuntimePlugin(bridge, {
+      cwd: configuration.projectRoot,
+      coreRoot: path.join(configuration.projectRoot, 'skills', 'core'),
+      provenancePath: path.join(configuration.projectRoot, 'skills', 'core', 'provenance.json'),
+      taskRootFor,
+      availableTools: [
+        'worker_run', 'scraping_run', 'delivery_publish',
+        'workspace_create', 'workflow_plan', 'artifact_read',
+      ],
+      allowedRiskClasses: ['read', 'network', 'write', 'destructive', 'external_code'] satisfies RiskClass[],
+    })
+    disposers.push(() => installedSkills.dispose())
+    disposers.push(installDataAnalysisTools(bridge, { executeWorker, taskRootFor, getState }))
+    // Task 10 consumes the same stable event seam for pause/resume and fork orchestration.
+    disposers.push(bridge.observeSessionEvent(() => {}))
+  } catch (error) {
+    for (const dispose of disposers.reverse()) dispose()
+    throw error
+  }
   return () => {
     for (const dispose of disposers.reverse()) dispose()
   }

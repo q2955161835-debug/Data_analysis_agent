@@ -29,6 +29,13 @@ export interface HarnessPolicyPluginOptions extends PolicyEngineOptions {
 }
 
 
+export interface WorkspaceHarnessPolicyPluginOptions {
+  taskRootFor(taskId: string): string
+  getState(taskId: string): Promise<WorkflowState>
+  onToolResult?(summary: SafeToolResultSummary): void
+}
+
+
 export interface SafeToolResultSummary {
   toolName: string
   taskId: string
@@ -220,6 +227,60 @@ export function installHarnessPolicyPlugin(
   const disposers = [
     bridge.addMonotonicToolGuard(call => engine.monotonic(call)),
     bridge.addToolPolicy(async call => engine.evaluate(call)),
+    bridge.observeToolResult((call, result) => {
+      options.onToolResult?.({
+        toolName: call.toolName,
+        taskId: call.taskId,
+        ...(call.stageId === undefined ? {} : { stageId: call.stageId }),
+        ...(call.runId === undefined ? {} : { runId: call.runId }),
+        ok: resultOk(result),
+      })
+    }),
+  ]
+  return () => {
+    for (const dispose of disposers.reverse()) dispose()
+  }
+}
+
+
+function dynamicBoundary(
+  call: ProjectToolCall,
+  options: WorkspaceHarnessPolicyPluginOptions,
+): ProjectMonotonicToolDecision {
+  if (!/^[\p{L}\p{N}._:-]{1,128}$/u.test(call.taskId)) {
+    return { kind: 'deny', reason: 'POLICY_TASK_ID_REQUIRED' }
+  }
+  try {
+    return evaluateMonotonicBoundary(call, {
+      taskId: call.taskId,
+      taskRoot: options.taskRootFor(call.taskId),
+    })
+  } catch {
+    return { kind: 'deny', reason: 'POLICY_TASK_BOUNDARY_INVALID' }
+  }
+}
+
+
+export function installWorkspaceHarnessPolicyPlugin(
+  bridge: HarnessBridge,
+  options: WorkspaceHarnessPolicyPluginOptions,
+): () => void {
+  const disposers = [
+    bridge.addMonotonicToolGuard(call => dynamicBoundary(call, options)),
+    bridge.addToolPolicy(async call => {
+      const boundary = dynamicBoundary(call, options)
+      if (boundary.kind === 'deny') return boundary
+      try {
+        const state = await options.getState(call.taskId)
+        return createPolicyEngine({
+          taskId: call.taskId,
+          taskRoot: options.taskRootFor(call.taskId),
+          getState: () => state,
+        }).evaluate(call)
+      } catch {
+        return { kind: 'deny', reason: 'POLICY_WORKFLOW_STATE_UNAVAILABLE' }
+      }
+    }),
     bridge.observeToolResult((call, result) => {
       options.onToolResult?.({
         toolName: call.toolName,

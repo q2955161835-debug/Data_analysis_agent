@@ -8,7 +8,12 @@
     "tsBuildInfoFile": "../../node_modules/.cache/profile-data-analysis.tsbuildinfo"
   },
   "references": [
-    { "path": "../harness-adapter" }
+    { "path": "../harness-adapter" },
+    { "path": "../policies" },
+    { "path": "../skills-runtime" },
+    { "path": "../tools" },
+    { "path": "../workflow-core" },
+    { "path": "../workspace" }
   ],
   "include": ["src/**/*.ts"]
 }

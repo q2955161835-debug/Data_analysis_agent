@@ -1,3 +1,6 @@
+import path from 'node:path'
+
+
 type Handler = (...args: unknown[]) => unknown
 
 
@@ -20,6 +23,7 @@ export interface FakeProfileContext {
   }
   approval: { request(): Promise<string> }
   agent: { id: string }
+  dataAnalysis: { workspaceRoot: string; projectRoot: string; pythonCommand: string }
   systemPrompt: {
     sections: Array<{ name: string; order: number; text: string }>
     section(value: { name: string; order: number; text: string }): () => void
@@ -60,6 +64,11 @@ export function createFakeProfileContext(): FakeProfileContext {
     },
     approval: { request: async () => 'allowed-once' },
     agent: { id: 'offline-agent' },
+    dataAnalysis: {
+      workspaceRoot: path.resolve('try', 'profile-offline-workspace'),
+      projectRoot: path.resolve('.'),
+      pythonCommand: process.execPath,
+    },
     systemPrompt: {
       sections,
       section(value) {
@@ -72,7 +81,9 @@ export function createFakeProfileContext(): FakeProfileContext {
       const current = handlers.get(event) ?? []
       current.push(handler)
       handlers.set(event, current)
-      return () => { handlers.set(event, current.filter(candidate => candidate !== handler)) }
+      return () => {
+        handlers.set(event, (handlers.get(event) ?? []).filter(candidate => candidate !== handler))
+      }
     },
     emit(event, ...args) {
       for (const handler of handlers.get(event) ?? []) handler(...args)

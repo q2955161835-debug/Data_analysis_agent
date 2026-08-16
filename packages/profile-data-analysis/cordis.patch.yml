@@ -1,5 +1,5 @@
-# Data Analysis bundle layer. Business capabilities are added in later milestones;
-# M1 owns only the profile namespace, safety gates, and workflow prompt skeleton.
+# Data Analysis bundle layer. The plugin assembles policies and runtime observers
+# before registering Worker, acquisition, and delivery tools.
 - insert:
     - id: data-analysis-profile
       name: '@data-analysis-agent/profile'
