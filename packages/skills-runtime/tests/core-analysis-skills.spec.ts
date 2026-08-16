@@ -74,4 +74,23 @@ describe('core analysis, delivery, and validation skills', () => {
     expect(contract).toMatch(/version/iu)
     expect(contract).toMatch(/source/iu)
   })
+
+  test('deliverable-production creates traceable candidates but never publishes final output', async () => {
+    const skill = await skillFile('deliverable-production')
+    const contract = await skillFile('deliverable-production', 'references/artifact-contract.md')
+
+    expect(skill).toContain('delivery.produce')
+    expect(skill).toContain('output/candidate')
+    expect(skill).toMatch(/不得.*output\/final|不能.*output\/final/u)
+    expect(skill).toMatch(/DOCX.*XLSX.*PDF/u)
+    expect(skill).toMatch(/三线表|图表/u)
+    expect(skill).toMatch(/复现/u)
+    expect(contract).toMatch(/SHA-256/u)
+    expect(contract).toMatch(/bytes/iu)
+    expect(contract).toMatch(/mediaType/iu)
+    expect(contract).toMatch(/sourceArtifact|来源.*artifact/iu)
+    expect(contract).toMatch(/locator/iu)
+    expect(contract).toMatch(/candidate/iu)
+    expect(contract).toMatch(/delivery approval/iu)
+  })
 })
