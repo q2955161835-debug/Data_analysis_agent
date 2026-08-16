@@ -3,6 +3,7 @@ import { cp, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:
 import { existsSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 
 import { rebuildTaskIndex } from './indexer.js'
 import {
@@ -23,6 +24,26 @@ export interface CreateTaskOptions {
 
 
 const templateRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../templates/workspace')
+const DIRECTORY_RENAME_RETRY_DELAYS_MS = [10, 25, 50, 100] as const
+
+
+function filesystemCode(error: unknown): unknown {
+  return typeof error === 'object' && error !== null && 'code' in error ? error.code : undefined
+}
+
+
+async function publishStagedTask(staging: string, taskRoot: string): Promise<void> {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      await rename(staging, taskRoot)
+      return
+    } catch (error) {
+      const retryDelay = DIRECTORY_RENAME_RETRY_DELAYS_MS[attempt]
+      if (filesystemCode(error) !== 'EPERM' || retryDelay === undefined || existsSync(taskRoot)) throw error
+      await delay(retryDelay)
+    }
+  }
+}
 
 
 async function copyNew(source: string, destination: string): Promise<void> {
@@ -82,7 +103,7 @@ export async function createTask(options: CreateTaskOptions): Promise<{ taskId: 
       '{{TASK_TITLE}}': options.title.trim(),
       '{{TASK_DATE}}': `${options.date.slice(0, 4)}-${options.date.slice(4, 6)}-${options.date.slice(6, 8)}`,
     })
-    await rename(staging, taskRoot)
+    await publishStagedTask(staging, taskRoot)
     try {
       await rebuildTaskIndex(workspaceRoot)
     } catch (error) {

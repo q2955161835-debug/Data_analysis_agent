@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 
 import { afterEach, describe, expect, test, vi } from 'vitest'
@@ -63,7 +63,7 @@ interface CrossDomainFixture {
 
 
 const fixturePath = path.resolve('tests', 'fixtures', 'workflow', 'cross-domain-task.json')
-const testWorkspaceRoot = path.resolve('try', 'e2e-offline-adaptive-workflow')
+const testWorkspacePrefix = path.resolve('try', 'e2e-offline-adaptive-workflow-')
 const fixedTime = '2026-08-16T06:00:00.000Z'
 const validationPath = 'output/acceptance/validation.json'
 
@@ -170,9 +170,15 @@ function createOfflineBridge(): {
 }
 
 
+let activeTestWorkspaceRoot: string | undefined
+
+
 afterEach(async () => {
   vi.unstubAllGlobals()
-  await rm(testWorkspaceRoot, { recursive: true, force: true })
+  if (activeTestWorkspaceRoot !== undefined) {
+    await rm(activeTestWorkspaceRoot, { recursive: true, force: true })
+    activeTestWorkspaceRoot = undefined
+  }
 })
 
 
@@ -183,7 +189,9 @@ describe('offline adaptive cross-domain workflow', () => {
       throw new Error('offline E2E must not call fetch')
     })
     vi.stubGlobal('fetch', fetchSpy)
-    await rm(testWorkspaceRoot, { recursive: true, force: true })
+    await mkdir(path.dirname(testWorkspacePrefix), { recursive: true })
+    const testWorkspaceRoot = await mkdtemp(testWorkspacePrefix)
+    activeTestWorkspaceRoot = testWorkspaceRoot
     const taskRoot = path.join(testWorkspaceRoot, 'tasks', fixture.taskId)
     await mkdir(path.join(taskRoot, 'input'), { recursive: true })
     await mkdir(path.join(taskRoot, 'work'), { recursive: true })
