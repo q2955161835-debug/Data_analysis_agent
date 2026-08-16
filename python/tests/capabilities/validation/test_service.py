@@ -87,3 +87,32 @@ def test_validation_records_corrupt_spreadsheet_without_crashing_the_privacy_sca
     evidence = json.loads((tmp_path / "output" / "acceptance" / "validation.json").read_text(encoding="utf-8"))
     assert evidence["status"] == "failed"
     assert any(check["id"] == "format:output/candidate/run-1/workbook.xlsx" for check in evidence["checks"])
+
+
+def test_validation_fails_credentials_in_raw_manifest_metadata(tmp_path: Path) -> None:
+    candidate = tmp_path / "output" / "candidate" / "run-1"
+    candidate.mkdir(parents=True)
+    report = candidate / "report.txt"
+    report.write_text("safe report", encoding="utf-8")
+    manifest = {"schemaVersion": "1.0", "runId": "run-1", "claimMap": [{"sourceArtifact": "input/source.csv", "metadata": "token=secret-value"}], "artifacts": [{"path": "output/candidate/run-1/report.txt", "mediaType": "text/plain", "sha256": _hash(report.read_bytes()), "bytes": report.stat().st_size}]}
+    (candidate / "manifest.json").write_text(json.dumps(manifest) + "\n", encoding="utf-8")
+
+    response = run(_request(tmp_path))
+
+    evidence = json.loads((tmp_path / "output" / "acceptance" / "validation.json").read_text(encoding="utf-8"))
+    assert response.status == "ok"
+    assert evidence["status"] == "failed"
+    assert any(check["id"] == "privacy:credential:output/candidate/run-1/manifest.json" for check in evidence["checks"])
+
+
+def test_validation_never_passes_a_manifest_without_m3_or_legacy_artifact_entries(tmp_path: Path) -> None:
+    candidate = tmp_path / "output" / "candidate" / "run-1"
+    candidate.mkdir(parents=True)
+    (candidate / "manifest.json").write_text(json.dumps({"schemaVersion": "1.0", "runId": "run-1", "claimMap": []}) + "\n", encoding="utf-8")
+
+    response = run(_request(tmp_path))
+
+    evidence = json.loads((tmp_path / "output" / "acceptance" / "validation.json").read_text(encoding="utf-8"))
+    assert response.status == "ok"
+    assert evidence["status"] == "failed"
+    assert any(check["id"] == "manifest:structure" and check["status"] == "failed" for check in evidence["checks"])

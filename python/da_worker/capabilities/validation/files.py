@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 from pathlib import Path
+import re
 from typing import Any
 
 from docx import Document
@@ -10,6 +11,9 @@ from PIL import Image
 from pypdf import PdfReader
 
 from .contracts import ValidationCheckResult
+
+
+_SHA256 = re.compile(r"^[a-f0-9]{64}$")
 
 
 def _sha256(path: Path) -> str:
@@ -53,7 +57,20 @@ def _validate_readable(path: Path) -> set[str]:
 
 def _entries(manifest: dict[str, Any]) -> list[dict[str, Any]]:
     values = manifest.get("artifacts", manifest.get("files", []))
-    return values if isinstance(values, list) else []
+    return [value for value in values if isinstance(value, dict)] if isinstance(values, list) else []
+
+
+def validate_manifest_structure(manifest: dict[str, Any]) -> list[ValidationCheckResult]:
+    is_m3 = isinstance(manifest.get("runId"), str)
+    is_legacy = isinstance(manifest.get("candidateVersion"), str)
+    key = "artifacts" if is_m3 else "files" if is_legacy else ""
+    if not key or not isinstance(manifest.get(key), list) or not manifest[key]:
+        return [ValidationCheckResult(id="manifest:structure", status="failed", message="manifest requires a non-empty M3 artifacts or legacy files list")]
+    entries = manifest[key]
+    for entry in entries:
+        if not isinstance(entry, dict) or not isinstance(entry.get("path"), str) or not isinstance(entry.get("mediaType"), str) or not isinstance(entry.get("sha256"), str) or not _SHA256.fullmatch(entry["sha256"]) or not isinstance(entry.get("bytes"), int) or entry["bytes"] < 0:
+            return [ValidationCheckResult(id="manifest:structure", status="failed", message="manifest artifact entries require path, mediaType, SHA-256, and non-negative bytes")]
+    return [ValidationCheckResult(id="manifest:structure", status="passed", message=f"{key} manifest structure is valid")]
 
 
 def validate_candidate_files(task_root: Path, manifest: dict[str, Any], required_fonts: list[str] | None = None) -> list[ValidationCheckResult]:

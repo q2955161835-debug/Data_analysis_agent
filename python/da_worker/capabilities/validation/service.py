@@ -14,7 +14,7 @@ from ...contracts import WorkerIssue, WorkerRequest, WorkerResponse
 from ...errors import WorkerFailure
 from ..artifact_bundle import artifact_record, publish_directory
 from .contracts import ValidationCheckResult, ValidationParameters, ValidationResult
-from .files import validate_candidate_files
+from .files import validate_candidate_files, validate_manifest_structure
 from .numeric import validate_numeric_claims
 from .privacy import validate_privacy
 
@@ -26,7 +26,7 @@ def _sha256(value: bytes) -> str:
     return hashlib.sha256(value).hexdigest()
 
 
-def _manifest(request: WorkerRequest) -> tuple[Path, bytes, dict[str, Any]]:
+def _manifest(request: WorkerRequest) -> tuple[Path, str, bytes, dict[str, Any]]:
     manifests = [item for item in request.inputs if item.media_type == "application/vnd.da.candidate-manifest+json"]
     if len(manifests) != 1:
         raise WorkerFailure("VALIDATION_MANIFEST_REQUIRED", "validation requires exactly one candidate manifest input")
@@ -43,9 +43,9 @@ def _manifest(request: WorkerRequest) -> tuple[Path, bytes, dict[str, Any]]:
         raise WorkerFailure("VALIDATION_MANIFEST_INVALID", "candidate manifest is invalid JSON") from exc
     if not isinstance(parsed, dict) or parsed.get("schemaVersion") != "1.0":
         raise WorkerFailure("VALIDATION_MANIFEST_INVALID", "candidate manifest schema is invalid")
-    if parsed.get("runId") != request.run_id and parsed.get("candidateVersion") != request.run_id:
+    if isinstance(parsed.get("runId"), str) and parsed.get("runId") != request.run_id:
         raise WorkerFailure("VALIDATION_RUN_ID_MISMATCH", "candidate manifest does not belong to the validation run")
-    return task_root, contents, parsed
+    return task_root, manifests[0].path, contents, parsed
 
 
 def _candidate_text(task_root: Path, manifest: dict[str, Any]) -> dict[str, str]:
@@ -100,14 +100,18 @@ def validate_delivery(request: WorkerRequest) -> WorkerResponse:
     parameters = ValidationParameters.model_validate(request.parameters)
     if request.output_dir.replace("\\", "/") != "output/acceptance":
         raise WorkerFailure("VALIDATION_OUTPUT_DIR_INVALID", "validation output must be output/acceptance")
-    task_root, manifest_contents, manifest = _manifest(request)
+    task_root, manifest_path, manifest_contents, manifest = _manifest(request)
     claims = manifest.get("claimMap", [])
-    checks = validate_candidate_files(task_root, manifest, parameters.required_fonts)
+    checks = validate_manifest_structure(manifest)
+    if checks[0].status == "passed":
+        checks.extend(validate_candidate_files(task_root, manifest, parameters.required_fonts))
     if isinstance(claims, list):
         checks.extend(validate_numeric_claims(task_root, [claim for claim in claims if isinstance(claim, dict)]))
     else:
         checks.append(ValidationCheckResult(id="numeric:claim-map", status="failed", message="claimMap must be a list"))
-    checks.extend(validate_privacy(_candidate_text(task_root, manifest)))
+    privacy_text = _candidate_text(task_root, manifest)
+    privacy_text[manifest_path] = manifest_contents.decode("utf-8", errors="replace")
+    checks.extend(validate_privacy(privacy_text))
     result = ValidationResult(
         status=_status(checks), checks=checks, candidateManifestSha256=_sha256(manifest_contents),
         planVersion=parameters.plan_version, validatorVersion=VALIDATOR_VERSION,
