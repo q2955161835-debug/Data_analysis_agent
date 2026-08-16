@@ -25,6 +25,8 @@ describe('legacy removal', () => {
     'infra/web.Dockerfile',
     'infra/server.Dockerfile',
     'infra/docker-compose.yml',
+    'sandbox/runner.py',
+    '.dockerignore',
   ])('removes the cancelled Web SaaS path: %s', (path) => {
     expect(existsSync(fromRoot(path))).toBe(false)
   })

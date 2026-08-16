@@ -38,6 +38,12 @@
       "preservingTests": ["packages/policies/tests/integrity.spec.ts"]
     },
     {
+      "source": "sandbox/runner.py",
+      "target": "python/da_worker/cli.py",
+      "disposition": "replace-by-harness",
+      "preservingTests": ["python/tests/test_cli.py", "tests/contract/worker-schema-roundtrip.spec.ts"]
+    },
+    {
       "source": "apps/web",
       "target": "packages/profile-data-analysis",
       "disposition": "replace-by-harness",

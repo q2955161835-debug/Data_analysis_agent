@@ -18,9 +18,6 @@ dist/
 out/
 *.tsbuildinfo
 
-# Tauri / Rust
-apps/desktop/src-tauri/target/
-
 # 数据与密钥（用户数据禁止入库）
 data/
 uploads/
@@ -36,3 +33,5 @@ Thumbs.db
 try/*.tmp
 *.log
 .worktrees/
+.dsh/
+*.tgz

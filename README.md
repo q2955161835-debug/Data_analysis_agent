@@ -1,94 +1,103 @@
 # Data Analysis Agent
 
-面向本地和内部内测的数据分析 Agent：提供网页工作台，以及项目内的对话、文件、执行、问卷分析与交付物接口。
+基于 DeepSeek Harness 的本地优先数据分析 Agent。产品以官方 Web/Headless Profile 为交互入口，以单一自适应 Agent 编排跨阶段任务，并通过受约束的 Python Worker 执行分析与交付。
 
-## 快速开始
+当前 M1 已完成 Harness 适配层、双入口 Profile 骨架、多任务工作区、稳定契约、数据诚信策略，以及问卷统计与 DOCX 报告的 Worker 迁移。统一阶段 DAG、三道人工门禁、13 个内置核心 Skills 和其余综合分析能力分别在 M2、M3 实现；README 不把计划中能力描述为当前可用。
 
-### 环境要求
+## 环境要求
 
-- Python 3.11+
-- Node.js 与 npm
+- Windows 10/11 为首要支持平台；Bash 入口用于 Linux 兼容验证。
+- Node.js `>=22.19.0`，Corepack 和仓库锁定的 pnpm `10.23.0`。
+- Python `>=3.11`。
+- DeepSeek Harness 实际版本以 `pnpm-lock.yaml` 和 Doctor 输出为准；当前锁定 `0.1.0-rc.6`，Adapter 同时声明 0.0 与 0.1 预发布线的兼容范围。
 
-后端会稳定读取仓库根 `.env`，不受启动时工作目录影响。请从根目录模板创建唯一的本地真账本（禁止提交真实配置）：
+## 安装开发依赖
+
+```powershell
+corepack pnpm install --frozen-lockfile
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -e ".\python[dev]"
+corepack pnpm build
+```
+
+复制环境变量假账本只用于维护变量名与本地配置。`.env` 已被 Git 忽略；开发脚本不会解析或回显其中的 Key。
 
 ```powershell
 Copy-Item .env.example .env
 ```
 
-按需修改根 `.env` 中的配置；本地开发脚本与 Compose 共用这一份真账本。`ADMIN_EMAILS` 是逗号分隔的管理员邮箱白名单；留空则不授予管理员身份。
-
-安装开发依赖后启动：
+`DSH_HOME` 是 Harness 官方运行目录。必须在当前终端显式设置为非系统盘路径，防止工具默认写入 C 盘：
 
 ```powershell
-.\.venv\Scripts\python.exe -m pip install -e "server[dev]"
-npm --prefix apps/web install
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\dev.ps1
+$env:DSH_HOME = 'D:\29551\deepseek-harness'
 ```
 
-在 macOS/Linux 上：
+## 安装和启动 Profile
 
-```bash
-python3 -m venv .venv
-.venv/bin/python -m pip install -e './server[dev]'
-npm --prefix apps/web install
-./scripts/dev.sh
-```
-
-脚本会分别在 `server/` 和 `apps/web/` 启动后端与前端；可从任意调用目录运行。它只会清理自己启动的进程树，不会按端口终止已有服务。
-
-开发脚本只从根 `.env` 读取精确的 `NEXT_PUBLIC_API_BASE` 键并传给前端进程，不会执行 `.env` 内容。修改这个公开变量后，需要重启前端开发脚本才能生效。
-
-- 前端：<http://127.0.0.1:3000>
-- 后端健康检查：<http://127.0.0.1:8000/api/health>
-
-### Docker Compose
-
-从仓库根目录运行；显式指定根 `.env`，并在启动时重建镜像：
-
-```bash
-docker compose --env-file .env -f infra/docker-compose.yml up --build
-```
-
-`NEXT_PUBLIC_API_BASE` 在 Next.js Web 镜像的构建期写入浏览器 bundle。修改该公开变量后，必须再次运行上述带 `--build` 的命令重建 Web 镜像；仅重启容器不会更新浏览器中的值。
-
-## 验证
+Web 与 Headless 是互斥的 Profile surface，建议分别安装为两个名称。安装器要求显式 bundle 来源，支持发布版本或本地 `.tgz`；M5 完成前不承诺存在可分发包。
 
 ```powershell
-Push-Location server
-..\.venv\Scripts\python.exe -m pytest -q
-Pop-Location
-npm --prefix apps/web test
-npm --prefix apps/web run lint
-npm --prefix apps/web run build
+node .\scripts\profile-install.mjs --dry-run --surface web --profile data-analysis-web --bundle-source '<发布版本或本地 tgz>'
+node .\scripts\profile-install.mjs --surface web --profile data-analysis-web --bundle-source '<发布版本或本地 tgz>'
+corepack pnpm --dir "$env:DSH_HOME\profiles\data-analysis-web" install
+$env:DA_HARNESS_PROFILE = 'data-analysis-web'
+.\scripts\dev.ps1
 ```
+
+Headless Profile 使用相同流程，将 surface 和 Profile 名改为 `headless`、`data-analysis-headless`，然后传入一次性任务：
+
+```powershell
+$env:DA_HARNESS_PROFILE = 'data-analysis-headless'
+.\scripts\dev.ps1 "检查任务工作区并生成分析计划"
+```
+
+Bash 入口接受同样的进程环境，也可用 `--profile <name>` 临时覆盖：
+
+```bash
+DSH_HOME=/mnt/d/deepseek-harness ./scripts/dev.sh --profile data-analysis-headless "检查任务工作区并生成分析计划"
+```
+
+## 多任务工作区
+
+新任务必须指定工作区，命令不会默默写入仓库或用户主目录：
+
+```powershell
+corepack pnpm task:new -- --workspace 'D:\29551\数据分析工作区' --date 20260816 --slug survey-smoke --title '问卷分析冒烟'
+```
+
+每个任务使用 `input/`、`work/`、`output/`、`try/` 分层，并在 `work/stages/` 中保留阶段运行证据；最终交付与验收分别进入 `output/final/` 和 `output/acceptance/`。
+
+## Python Worker
+
+Worker 每次只读取一个 `WorkerRequest` JSON，并原子写入一个 `WorkerResponse` JSON。路径必须位于任务根目录内；XLSX 在完整解析前执行 ZIP、关系、维度与单元格预算检查。M1 已注册 `statistics / survey.analyze`，输出带 SHA-256 的分析 JSON 和 DOCX 报告。
+
+```powershell
+.\.venv\Scripts\python.exe -m da_worker.cli run --request '<request.json>' --response '<response.json>'
+```
+
+## 离线验证
+
+```powershell
+corepack pnpm test:offline
+corepack pnpm test:python
+corepack pnpm typecheck
+corepack pnpm build
+corepack pnpm run doctor --offline
+```
+
+这些命令不调用真实模型。真实 DeepSeek E2E 属于 M4 硬门禁：执行前必须由用户在本地配置专用测试 API；未配置时不得以假模型或无 API 结果冒充真实验收。
 
 ## 目录结构
 
 ```text
-apps/web/     Next.js 网页工作台
-server/       FastAPI 接口、数据模型、分析与执行服务
-sandbox/      本机 Python 子进程执行器
-infra/        Docker Compose 与镜像构建文件
-scripts/      本地开发启动脚本
-doc/          设计、计划、验收与归档记录
+packages/contracts/              TypeScript 稳定契约与 JSON Schema
+packages/harness-adapter/        HarnessBridge 与上游版本隔离
+packages/profile-data-analysis/  Data Analysis Profile Bundle
+packages/workspace/              多任务脚手架、索引与归档
+packages/policies/               数据诚信等纯策略
+python/da_worker/                受约束的 Python Worker
+templates/workspace/             工作区与任务模板
+scripts/                         安装、启动、Doctor 和任务命令
+tests/                           跨包契约、迁移和集成测试
+doc/                             设计、计划、验收与进展记录
 ```
-
-## 已验证的能力范围
-
-- 账号注册、登录、项目级数据隔离、配额与审计接口。
-- 文件上传、Python 执行、问卷分析与版本化交付物接口，以及对应网页工作台。
-- 本地 FastAPI 与 Next.js 双服务启动，并提供 `/api/health` 健康检查。
-
-## 已知限制
-
-- 当前执行器是本机 Python 子进程隔离，不是执行级 Docker 沙箱。虽然 Compose 可容器化整套服务，但不等同于不受信任代码的 Docker 沙箱；在达到该门槛前，不能向外部不受信任用户开放执行能力。
-- Docker 执行沙箱与桌面端打包属于后续里程碑。
-- 会话内自动触发分析链路属于 M2，当前版本不承诺该自动化行为。
-- 正式订阅与计费尚未上线。
-
-## 技术栈
-
-- 后端：Python、FastAPI、SQLAlchemy、Pydantic、Uvicorn
-- 前端：Next.js、React、TypeScript、Tailwind CSS、ECharts
-- 分析与交付：pandas、SciPy、statsmodels、Matplotlib、openpyxl、python-docx
-- 运行与部署：SQLite（默认）、Docker Compose
