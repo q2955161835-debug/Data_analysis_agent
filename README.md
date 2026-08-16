@@ -2,7 +2,9 @@
 
 基于 DeepSeek Harness 的本地优先数据分析 Agent。产品以官方 Web/Headless Profile 为交互入口，以单一自适应 Agent 编排跨阶段任务，并通过受约束的 Python Worker 执行分析与交付。
 
-当前 M1、M2 已完成并通过独立验收：包括 Harness 适配层、双入口 Profile、多任务工作区、稳定契约、数据诚信策略、统一阶段 DAG、三道人工门禁、13 个内置核心 Skills、工具注册、恢复与会话分叉，以及问卷统计与 DOCX 报告的 Worker 迁移。其余综合分析能力将在 M3 实现；README 不把计划中能力描述为当前可用。
+当前 M1、M2 已完成并通过独立验收。M3 的采集、质量、统计、计量、企业分析、多格式候选、独立验证与最终发布已经实现，正在等待 M3 整体独立验收；因此下面只描述可由当前代码和专项测试证明的能力，不把 M4 真实模型或 M5 可分发包写成已完成。
+
+核心工作方式是一条 DSH 插件化 Agent 工作流：Agent 与 13 个内置 Skills 负责理解综合需求、选择方法和按证据切换阶段；Python Worker 和三项 Harness Tools 只辅助执行确定性计算、受控采集和审批后的发布。采集、质量、统计、计量、企业与交付不是四个互斥模式，可在同一任务中按依赖自由组合。
 
 ## 环境要求
 
@@ -69,9 +71,22 @@ corepack pnpm task:new -- --workspace 'D:\29551\数据分析工作区' --date 20
 
 每个任务使用 `input/`、`work/`、`output/`、`try/` 分层，并在 `work/stages/` 中保留阶段运行证据；最终交付与验收分别进入 `output/final/` 和 `output/acceptance/`。
 
+## 当前能力
+
+| 阶段 | 当前 operation | 说明 |
+| --- | --- | --- |
+| 采集 | `acquisition.http_table`、`acquisition.crawl` | API/CSV/JSON/HTML、重试、checkpoint、来源快照；动态页面需要可选 browser 依赖 |
+| 质量 | `quality.profile`、`quality.clean` | 保守 schema、质量画像、显式清洗规则和 provenance；不覆盖原始输入 |
+| 统计 | `statistics.survey.analyze`、描述、组间、相关、回归、因子诊断 | 保留 `survey.analyze` legacy 契约，新增前提、效应量和诊断 |
+| 计量 | `econometrics.panel`、`did`、`iv`、`timeseries` | 输出识别假设、估计、诊断、警告与复现参数 |
+| 企业 | `enterprise.kpi`、`cohort`、`variance` | 显式指标口径、分群/漏斗和差异贡献 |
+| 交付 | `delivery.package`、`validation.verify`、`delivery.publish` | 生成 DOCX/XLSX/PDF/PNG 候选；独立验证和精确批准后版本化发布 |
+
+M2 的 capability 级编译入口仍用于兼容旧计划；M3 的真实综合路径使用 operation 目录和 `capability/operation` stage identity。网络采集必须经过风险审批；未安装动态浏览器依赖时返回明确 blocked，不降级伪造结果。
+
 ## Python Worker
 
-Worker 每次只读取一个 `WorkerRequest` JSON，并原子写入一个 `WorkerResponse` JSON。路径必须位于任务根目录内；XLSX 在完整解析前执行 ZIP、关系、维度与单元格预算检查。M1 已注册 `statistics / survey.analyze`，输出带 SHA-256 的分析 JSON 和 DOCX 报告。
+Worker 每次只读取一个 `WorkerRequest` JSON，并原子写入一个 `WorkerResponse` JSON。路径必须位于任务根目录内；XLSX 在完整解析前执行 ZIP、关系、维度与单元格预算检查。Worker operation 以惰性注册方式加载，避免仅查看目录就导入整套科学计算和文档依赖。
 
 ```powershell
 .\.venv\Scripts\python.exe -m da_worker.cli run --request '<request.json>' --response '<response.json>'
@@ -85,6 +100,7 @@ corepack pnpm test:python
 corepack pnpm typecheck
 corepack pnpm build
 corepack pnpm run doctor --offline
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\acceptance-offline.ps1
 ```
 
 这些命令不调用真实模型。真实 DeepSeek E2E 属于 M4 硬门禁：执行前必须由用户在本地配置专用测试 API；未配置时不得以假模型或无 API 结果冒充真实验收。
