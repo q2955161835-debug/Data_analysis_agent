@@ -4,6 +4,7 @@ import type { RiskClass } from './approval.js'
 const DEFAULT_OPERATION_RISKS: Readonly<Record<string, readonly RiskClass[]>> = {
   'acquisition.crawl': ['external_code', 'network', 'read', 'write'],
   'acquisition.http_table': ['external_code', 'network', 'read', 'write'],
+  'delivery.package': ['external_code', 'read', 'write'],
   'econometrics.did': ['external_code', 'read', 'write'],
   'econometrics.iv': ['external_code', 'read', 'write'],
   'econometrics.panel': ['external_code', 'read', 'write'],

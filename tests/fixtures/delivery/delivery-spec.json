@@ -1,0 +1,26 @@
+{
+  "title": "经营分析候选报告",
+  "language": "zh-CN",
+  "formats": ["docx", "xlsx", "pdf", "png"],
+  "includeReproducibility": true,
+  "sections": [
+    {
+      "kind": "narrative",
+      "title": "核心结论",
+      "sourceArtifacts": ["input/analysis.json"],
+      "fields": ["summary", "assumption"]
+    },
+    {
+      "kind": "table",
+      "title": "指标表",
+      "sourceArtifacts": ["input/metrics.csv", "input/analysis.json"],
+      "fields": ["period", "revenue", "conversion"]
+    },
+    {
+      "kind": "chart",
+      "title": "收入趋势",
+      "sourceArtifacts": ["input/metrics.csv", "input/analysis.json"],
+      "fields": ["period", "revenue"]
+    }
+  ]
+}

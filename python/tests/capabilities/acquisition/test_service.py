@@ -226,6 +226,7 @@ def test_default_catalog_registers_acquisition_statistics_and_econometrics() -> 
     assert keys == [
         "acquisition/acquisition.crawl",
         "acquisition/acquisition.http_table",
+        "delivery/delivery.package",
         "econometrics/econometrics.did",
         "econometrics/econometrics.iv",
         "econometrics/econometrics.panel",

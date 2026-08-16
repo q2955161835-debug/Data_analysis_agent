@@ -3,6 +3,7 @@ from __future__ import annotations
 from importlib import import_module
 
 from .capabilities.acquisition.contracts import CrawlParams
+from .capabilities.delivery.contracts import DeliverySpec
 from .capabilities.econometrics.contracts import DidParams, IvParams, PanelParams, TimeSeriesParams
 from .capabilities.enterprise.contracts import CohortParams, KpiParams, VarianceParams
 from .capabilities.quality.contracts import QualityCleanParameters, QualityProfileParameters
@@ -119,6 +120,33 @@ def create_default_registry() -> OperationRegistry:
                 handler=_lazy_handler("da_worker.capabilities.statistics.service", "run_survey"),
             )
         )
+    registry.register(
+        OperationDefinition(
+            capability="delivery",
+            operation="delivery.package",
+            parameter_model=DeliverySpec,
+            input_media_types=(
+                "application/json",
+                "application/vnd.da.enterprise-analysis+json",
+                "application/vnd.da.econometrics+json",
+                "application/vnd.da.metric-contract+json",
+                "application/vnd.da.quality-report+json",
+                "application/vnd.da.statistics+json",
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                "text/csv",
+            ),
+            output_media_types=(
+                "application/pdf",
+                "application/vnd.da.candidate-manifest+json",
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                "image/png",
+            ),
+            required_skills=("deliverable-production",),
+            default_risks=("external_code", "read", "write"),
+            handler=_lazy_handler("da_worker.capabilities.delivery.package", "run_delivery_package"),
+        )
+    )
     for operation, parameters, handler in [
         ("econometrics.did", DidParams, _lazy_handler("da_worker.capabilities.econometrics.service", "run_did_operation")),
         ("econometrics.iv", IvParams, _lazy_handler("da_worker.capabilities.econometrics.service", "run_iv_operation")),

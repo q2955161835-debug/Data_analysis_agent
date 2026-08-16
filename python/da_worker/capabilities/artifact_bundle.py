@@ -34,11 +34,16 @@ def publish_directory(
     provenance: dict[str, list[str]],
     *,
     error_prefix: str,
+    allowed_output_prefixes: tuple[str, ...] = ("work/stages/",),
 ) -> dict[str, Path]:
     task_root = Path(request.task_root).resolve(strict=True)
     normalized = request.output_dir.replace("\\", "/")
-    if not normalized.startswith("work/stages/"):
-        raise WorkerFailure(f"{error_prefix}_OUTPUT_DIR_INVALID", "Worker outputs must stay under work/stages")
+    if not any(normalized.startswith(prefix) for prefix in allowed_output_prefixes):
+        raise WorkerFailure(
+            f"{error_prefix}_OUTPUT_DIR_INVALID",
+            "Worker outputs are outside the allowed operation storage roots",
+            details={"allowedPrefixes": list(allowed_output_prefixes)},
+        )
     output = resolve_in_task(task_root, normalized)
     if output.exists():
         raise WorkerFailure("WORKER_OUTPUT_EXISTS", "The requested run output already exists")

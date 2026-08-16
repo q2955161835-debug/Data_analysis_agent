@@ -63,6 +63,7 @@ describe('operation catalog contract', () => {
     expect(keys).toEqual([
       'acquisition/acquisition.crawl',
       'acquisition/acquisition.http_table',
+      'delivery/delivery.package',
       'econometrics/econometrics.did',
       'econometrics/econometrics.iv',
       'econometrics/econometrics.panel',

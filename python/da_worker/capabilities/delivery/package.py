@@ -1,0 +1,327 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+import hashlib
+import json
+from pathlib import Path
+import re
+
+import pandas as pd
+
+from ...contracts import WorkerIssue, WorkerRequest, WorkerResponse
+from ...errors import WorkerFailure
+from ...io.artifacts import ArtifactIOError, read_tabular_artifact
+from ...io.tabular import MAX_SOURCE_BYTES
+from ...provenance import append_provenance, build_provenance
+from ...security.paths import resolve_in_task
+from ...security.text import xml_safe
+from ..artifact_bundle import artifact_record, publish_directory
+from .charts import render_chart
+from .contracts import DeliveryMaterial, DeliverySection, DeliverySpec
+from .docx_report import build_delivery_docx
+from .pdf_report import build_pdf_report
+from .xlsx_report import build_xlsx_report
+
+
+GENERATOR_VERSION = "0.1.0"
+_RUN_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+_MEDIA_TYPES = {
+    ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ".pdf": "application/pdf",
+    ".png": "image/png",
+    ".json": "application/vnd.da.candidate-manifest+json",
+}
+
+
+@dataclass(slots=True)
+class _LoadedSource:
+    frame: pd.DataFrame | None
+    payload: dict[str, object] | None
+    units: dict[str, str]
+    rows: int
+
+
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _load_source(task_root: Path, relative_path: str, expected_sha256: str | None) -> _LoadedSource:
+    path = resolve_in_task(task_root, relative_path, must_exist=True)
+    if not path.is_file():
+        raise WorkerFailure("DELIVERY_SOURCE_FILE_REQUIRED", "Delivery sources must be files")
+    if expected_sha256 is not None and _sha256(path) != expected_sha256:
+        raise WorkerFailure(
+            "DELIVERY_INPUT_HASH_MISMATCH",
+            "A delivery source does not match its declared SHA-256",
+            details={"path": relative_path},
+        )
+    if path.suffix.lower() in {".csv", ".xlsx"}:
+        try:
+            artifact = read_tabular_artifact(task_root, relative_path)
+        except ArtifactIOError as exc:
+            raise WorkerFailure(exc.code, "A tabular delivery source could not be read") from exc
+        return _LoadedSource(frame=artifact.frame, payload=None, units={}, rows=len(artifact.frame))
+    if path.suffix.lower() != ".json":
+        raise WorkerFailure("DELIVERY_SOURCE_FORMAT_UNSUPPORTED", "Delivery sources must be JSON, CSV, or XLSX")
+    if path.stat().st_size > MAX_SOURCE_BYTES:
+        raise WorkerFailure("DELIVERY_SOURCE_SIZE_EXCEEDED", "A JSON delivery source exceeds the source size limit")
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8-sig"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise WorkerFailure("DELIVERY_SOURCE_JSON_INVALID", "A JSON delivery source is invalid") from exc
+    if not isinstance(payload, dict):
+        raise WorkerFailure("DELIVERY_SOURCE_JSON_INVALID", "JSON delivery sources must use an object root")
+    raw_units = payload.get("units", {})
+    if raw_units is None:
+        raw_units = {}
+    if not isinstance(raw_units, dict) or any(not isinstance(key, str) or not isinstance(value, str) for key, value in raw_units.items()):
+        raise WorkerFailure("DELIVERY_SOURCE_UNITS_INVALID", "JSON units must be a string-to-string object")
+    units = {xml_safe(key): xml_safe(value) for key, value in raw_units.items()}
+    frame = None
+    raw_rows = payload.get("rows")
+    if raw_rows is not None:
+        if not isinstance(raw_rows, list) or any(not isinstance(row, dict) for row in raw_rows):
+            raise WorkerFailure("DELIVERY_SOURCE_ROWS_INVALID", "JSON rows must be a list of objects")
+        frame = pd.DataFrame(raw_rows)
+    append_provenance(
+        task_root,
+        build_provenance(path, task_root=task_root, source_uri=None, transformations=[]),
+    )
+    return _LoadedSource(frame=frame, payload=payload, units=units, rows=0 if frame is None else len(frame))
+
+
+def _material(section: DeliverySection, sources: dict[str, _LoadedSource]) -> DeliveryMaterial:
+    selected = [sources[path] for path in section.source_artifacts]
+    units: dict[str, str] = {}
+    for source in selected:
+        units.update(source.units)
+    frames = [source.frame for source in selected if source.frame is not None]
+    frame = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
+    narrative: list[tuple[str, object]] = []
+
+    if section.kind == "narrative":
+        fields = section.fields
+        if not fields:
+            fields = sorted({
+                str(key)
+                for source in selected
+                for key, value in (source.payload or {}).items()
+                if key not in {"rows", "units"} and isinstance(value, (str, int, float, bool))
+            })
+        for field in fields:
+            match = next(
+                (
+                    source.payload[field]
+                    for source in selected
+                    if source.payload is not None and field in source.payload
+                ),
+                None,
+            )
+            if match is None:
+                raise WorkerFailure(
+                    "DELIVERY_FIELD_MISSING",
+                    "A narrative field is missing from its declared sources",
+                    details={"section": section.title, "field": field},
+                )
+            narrative.append((field, match))
+    else:
+        if frame.empty:
+            raise WorkerFailure(
+                "DELIVERY_TABLE_SOURCE_EMPTY",
+                "A table, chart, or appendix section requires row data",
+                details={"section": section.title},
+            )
+        fields = section.fields or [str(column) for column in frame.columns]
+        missing = [field for field in fields if field not in frame.columns]
+        if missing:
+            raise WorkerFailure(
+                "DELIVERY_FIELD_MISSING",
+                "One or more delivery fields are missing",
+                details={"section": section.title, "fields": missing},
+            )
+        frame = frame[fields].copy()
+    return DeliveryMaterial(
+        kind=section.kind,
+        title=xml_safe(section.title),
+        frame=frame,
+        narrative=narrative,
+        units=units,
+        source_artifacts=list(section.source_artifacts),
+    )
+
+
+def _manifest_entry(output_dir: str, path: Path, sources: list[str]) -> dict[str, object]:
+    return {
+        "path": f"{output_dir}/{path.name}",
+        "mediaType": _MEDIA_TYPES[path.suffix.lower()],
+        "sha256": _sha256(path),
+        "bytes": path.stat().st_size,
+        "sourceArtifacts": sorted(set(sources)),
+        "generatorVersion": GENERATOR_VERSION,
+    }
+
+
+def build_delivery(request: WorkerRequest, spec: DeliverySpec) -> WorkerResponse:
+    if not _RUN_ID.fullmatch(request.run_id):
+        raise WorkerFailure("DELIVERY_RUN_ID_INVALID", "Delivery runId must use a safe stable identifier")
+    output_dir = request.output_dir.replace("\\", "/")
+    expected_output = f"output/candidate/{request.run_id}"
+    if output_dir != expected_output:
+        raise WorkerFailure(
+            "DELIVERY_OUTPUT_DIR_INVALID",
+            "Delivery package output must be the candidate directory for the same runId",
+            details={"expected": expected_output},
+        )
+    task_root = Path(request.task_root).resolve(strict=True)
+    inputs = {item.path.replace("\\", "/"): item for item in request.inputs}
+    if len(inputs) != len(request.inputs):
+        raise WorkerFailure("DELIVERY_INPUT_DUPLICATE", "Delivery inputs must not contain duplicate paths")
+    referenced = sorted({path for section in spec.sections for path in section.source_artifacts})
+    undeclared = [path for path in referenced if path not in inputs]
+    if undeclared:
+        raise WorkerFailure(
+            "DELIVERY_SOURCE_UNDECLARED",
+            "Every section source must be declared as a worker input",
+            details={"paths": undeclared},
+        )
+    loaded = {
+        path: _load_source(task_root, path, inputs[path].sha256)
+        for path in referenced
+    }
+    materials = [_material(section, loaded) for section in spec.sections]
+    all_sources = sorted({source for material in materials for source in material.source_artifacts})
+    expected_names: list[str] = ["manifest.json"]
+    if "docx" in spec.formats:
+        expected_names.append("report.docx")
+    if "xlsx" in spec.formats:
+        expected_names.append("workbook.xlsx")
+    if "pdf" in spec.formats:
+        expected_names.append("report.pdf")
+    chart_material_indexes = [index for index, material in enumerate(materials) if material.kind == "chart"]
+    if "png" in spec.formats:
+        expected_names.extend(f"chart-{index:03d}.png" for index in range(1, len(chart_material_indexes) + 1))
+
+    source_by_name: dict[str, list[str]] = {
+        name: all_sources
+        for name in expected_names
+        if name not in {"manifest.json"} and not name.startswith("chart-")
+    }
+    for chart_number, material_index in enumerate(chart_material_indexes, start=1):
+        if "png" in spec.formats:
+            source_by_name[f"chart-{chart_number:03d}.png"] = materials[material_index].source_artifacts
+
+    spec_payload = spec.model_dump(by_alias=True, mode="json")
+    spec_payload["formats"] = sorted(spec.formats)
+    spec_hash = hashlib.sha256(
+        json.dumps(spec_payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+
+    def write(staging: Path) -> None:
+        chart_paths: dict[int, tuple[Path, str]] = {}
+        internal_paths: list[Path] = []
+        if chart_material_indexes and ({"docx", "pdf", "png"} & spec.formats):
+            for chart_number, material_index in enumerate(chart_material_indexes, start=1):
+                material = materials[material_index]
+                png_name = f"chart-{chart_number:03d}.png" if "png" in spec.formats else f".chart-{chart_number:03d}.internal.png"
+                png_path = staging / png_name
+                svg_path = staging / f".chart-{chart_number:03d}.internal.svg"
+                value_field = str(material.frame.columns[1])
+                alt_text = render_chart(
+                    material.frame,
+                    fields=[str(column) for column in material.frame.columns],
+                    title=material.title,
+                    unit=material.units.get(value_field),
+                    png_path=png_path,
+                    svg_path=svg_path,
+                    seed=20260816,
+                )
+                chart_paths[material_index] = (png_path, alt_text)
+                internal_paths.append(svg_path)
+                if "png" not in spec.formats:
+                    internal_paths.append(png_path)
+        if "docx" in spec.formats:
+            build_delivery_docx(
+                materials,
+                staging / "report.docx",
+                title=spec.title,
+                language=spec.language,
+                chart_paths=chart_paths,
+                include_reproducibility=spec.include_reproducibility,
+            )
+        if "xlsx" in spec.formats:
+            build_xlsx_report(materials, staging / "workbook.xlsx", title=spec.title, language=spec.language)
+        if "pdf" in spec.formats:
+            build_pdf_report(
+                materials,
+                staging / "report.pdf",
+                title=spec.title,
+                language=spec.language,
+                chart_paths=chart_paths,
+                include_reproducibility=spec.include_reproducibility,
+            )
+        for internal in internal_paths:
+            internal.unlink(missing_ok=True)
+
+        entries = [
+            _manifest_entry(output_dir, staging / name, source_by_name[name])
+            for name in sorted(source_by_name)
+        ]
+        manifest = {
+            "schemaVersion": "1.0",
+            "runId": request.run_id,
+            "title": xml_safe(spec.title),
+            "language": spec.language,
+            "candidateOnly": True,
+            "generatorVersion": GENERATOR_VERSION,
+            "specSha256": spec_hash,
+            "artifacts": entries,
+        }
+        manifest_path = staging / "manifest.json"
+        manifest_path.write_text(
+            json.dumps(manifest, ensure_ascii=False, allow_nan=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        readback = json.loads(manifest_path.read_text(encoding="utf-8"))
+        if readback != manifest or {path.name for path in staging.iterdir() if path.is_file()} != set(expected_names):
+            raise ValueError("DELIVERY_READBACK_MISMATCH: candidate package did not match its manifest")
+
+    provenance = {
+        name: [f"delivery:package:{request.operation}", f"delivery:spec:{spec_hash}"]
+        for name in expected_names
+    }
+    try:
+        paths = publish_directory(
+            request,
+            write,
+            provenance,
+            error_prefix="DELIVERY",
+            allowed_output_prefixes=("output/candidate/",),
+        )
+    except ValueError as exc:
+        raise WorkerFailure("DELIVERY_CONTENT_INVALID", str(exc)) from exc
+
+    warnings: list[WorkerIssue] = []
+    if not spec.include_reproducibility:
+        warnings.append(
+            WorkerIssue(
+                code="DELIVERY_REPRODUCIBILITY_OMITTED",
+                message="The delivery specification explicitly omitted the reproducibility section",
+                retryable=False,
+            )
+        )
+    return WorkerResponse(
+        schemaVersion="1.0",
+        status="ok",
+        artifacts=[artifact_record(task_root, paths[name], _MEDIA_TYPES[paths[name].suffix.lower()]) for name in sorted(paths)],
+        warnings=warnings,
+        metrics={"elapsedMs": 0, "rowsRead": sum(source.rows for source in loaded.values())},
+    )
+
+
+def run_delivery_package(request: WorkerRequest) -> WorkerResponse:
+    return build_delivery(request, DeliverySpec.model_validate(request.parameters))
