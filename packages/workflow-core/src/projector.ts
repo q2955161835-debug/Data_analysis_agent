@@ -375,6 +375,12 @@ export function project(eventValues: Iterable<WorkflowEvent>): WorkflowState {
         const [requestId, decision] = approval(event, 'approved')
         state.approvals[requestId] = decision
         state.approvals.delivery = decision
+        if (event.stageId !== undefined) {
+          const stage = requireStage(state, event)
+          assertStatus(event, stage, ['awaiting_approval'])
+          assertActiveRun(event, stage)
+          state.stages[event.stageId] = { ...stage, status: 'running', lastEventType: 'delivery.approved' }
+        }
         break
       }
     }

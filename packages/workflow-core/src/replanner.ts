@@ -1,4 +1,9 @@
-import { assertRelativeArtifactPath, type StageSpec, type WorkflowPlan } from '@data-analysis-agent/contracts'
+import {
+  assertRelativeArtifactPath,
+  type ArtifactRef,
+  type StageSpec,
+  type WorkflowPlan,
+} from '@data-analysis-agent/contracts'
 
 import type { CapabilityRegistry } from './capability-registry.js'
 import { workflowError } from './errors.js'
@@ -20,6 +25,15 @@ function cloneStage(stage: StageSpec): StageSpec {
     outputs: stage.outputs.map(output => ({ ...output })),
     risks: [...stage.risks],
     acceptance: stage.acceptance.map(check => ({ ...check })),
+  }
+}
+
+
+function normalizeArtifactRef(artifact: ArtifactRef): ArtifactRef {
+  return {
+    path: artifact.path,
+    ...(artifact.sha256 === undefined ? {} : { sha256: artifact.sha256 }),
+    ...(artifact.mediaType === undefined ? {} : { mediaType: artifact.mediaType }),
   }
 }
 
@@ -98,6 +112,7 @@ export function revisePlan(request: ReplanRequest, registry: CapabilityRegistry)
   let sequence = nextStageNumber(stages)
   const selectedEvidence = [...request.evidence].sort((left, right) => left.path.localeCompare(right.path, 'en'))
   const inserted: Array<{ stage: StageSpec; descriptor: CapabilityDescriptor }> = []
+  let reusedExisting = false
 
   for (const evidence of selectedEvidence) {
     assertRelativeArtifactPath(evidence.path)
@@ -106,6 +121,7 @@ export function revisePlan(request: ReplanRequest, registry: CapabilityRegistry)
         path: evidence.path,
       })
     }
+    const evidenceRef = normalizeArtifactRef(evidence)
     const descriptor = registry.list().find(capability => capability.accepts.includes(evidence.mediaType!))
     if (descriptor === undefined) {
       workflowError('REPLAN_ROUTE_UNAVAILABLE', 'no capability accepts the supplied evidence', {
@@ -113,10 +129,31 @@ export function revisePlan(request: ReplanRequest, registry: CapabilityRegistry)
         mediaType: evidence.mediaType,
       })
     }
+    const reusable = request.reason === 'failed-assumption'
+      ? stages.find(stage =>
+          stage.capability === descriptor.id
+          && !completed.has(stage.id)
+          && stage.outputs.every(output => descriptor.produces.includes(output.mediaType)),
+        )
+      : undefined
+    if (reusable !== undefined) {
+      reusable.operation = selectOperation(descriptor, request.reason)
+      const existingInput = reusable.inputs.findIndex(input => input.path === evidence.path)
+      if (existingInput >= 0) reusable.inputs[existingInput] = evidenceRef
+      else reusable.inputs.push(evidenceRef)
+      const producerDependencies = stages
+        .filter(stage => stage.id !== reusable.id && stage.outputs.some(output => output.path === evidence.path))
+        .map(stage => stage.id)
+      reusable.dependsOn = [...new Set([...reusable.dependsOn, ...producerDependencies])].sort()
+      reusable.skills = [...new Set([...reusable.skills, ...descriptor.requiredSkills])].sort()
+      reusable.risks = [...new Set([...reusable.risks, ...descriptor.defaultRisks])].sort()
+      reusedExisting = true
+      continue
+    }
     const alreadyInserted = inserted.find(item => item.descriptor.id === descriptor.id)
     if (alreadyInserted !== undefined) {
       if (!alreadyInserted.stage.inputs.some(input => input.path === evidence.path)) {
-        alreadyInserted.stage.inputs.push({ ...evidence })
+        alreadyInserted.stage.inputs.push(evidenceRef)
       }
       const additionalDependencies = stages
         .filter(stage => stage.outputs.some(output => output.path === evidence.path))
@@ -143,7 +180,7 @@ export function revisePlan(request: ReplanRequest, registry: CapabilityRegistry)
       operation: selectOperation(descriptor, request.reason),
       dependsOn: producerDependencies,
       skills: [...new Set(descriptor.requiredSkills)].sort(),
-      inputs: [{ ...evidence }],
+      inputs: [evidenceRef],
       outputs,
       risks: [...new Set(descriptor.defaultRisks)].sort(),
       acceptance: [],
@@ -152,7 +189,9 @@ export function revisePlan(request: ReplanRequest, registry: CapabilityRegistry)
     inserted.push({ stage, descriptor })
   }
 
-  if (inserted.length === 0) workflowError('REPLAN_NO_CHANGE', 'evidence did not produce a new capability stage')
+  if (inserted.length === 0 && !reusedExisting) {
+    workflowError('REPLAN_NO_CHANGE', 'evidence did not produce a new capability stage or safe retry revision')
+  }
 
   for (const { stage: insertedStage, descriptor } of inserted) {
     for (const existing of stages) {

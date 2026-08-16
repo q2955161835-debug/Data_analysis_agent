@@ -12,6 +12,7 @@
     "typecheck": "pnpm -r --if-present typecheck",
     "test": "pnpm test:offline",
     "test:offline": "vitest run",
+    "test:skills": "vitest run packages/skills-runtime/tests",
     "test:python": "node scripts/run-python-tests.mjs",
     "doctor": "node scripts/doctor.mjs",
     "compat": "node scripts/compat-matrix.mjs",

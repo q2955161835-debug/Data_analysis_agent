@@ -92,6 +92,57 @@ describe('compilePlan', () => {
     ])
   })
 
+  test('reuses explicitly requested intermediate outputs across a multi-target route', () => {
+    const multiTargetRequirement: RequirementSpec = {
+      ...requirement,
+      requestedOutputs: [
+        { path: 'work/statistics.json', mediaType: 'application/vnd.da.statistics+json' },
+        { path: 'work/enterprise.json', mediaType: 'application/vnd.da.enterprise-analysis+json' },
+        { path: 'output/final/report.bin', mediaType: 'application/vnd.da.final-artifact' },
+      ],
+    }
+    const multiTargetCapabilities: CapabilityDescriptor[] = [
+      {
+        id: 'acquisition', operations: ['acquisition.collect'], requiredSkills: [],
+        accepts: ['application/vnd.da.raw+json'], produces: ['application/vnd.da.dataset+json'], defaultRisks: ['read'],
+      },
+      {
+        id: 'quality', operations: ['quality.profile'], requiredSkills: [],
+        accepts: ['application/vnd.da.dataset+json'], produces: ['application/vnd.da.clean-dataset+json'], defaultRisks: ['read'],
+      },
+      {
+        id: 'statistics', operations: ['statistics.describe'], requiredSkills: [],
+        accepts: ['application/vnd.da.clean-dataset+json'], produces: ['application/vnd.da.statistics+json'], defaultRisks: ['read'],
+      },
+      {
+        id: 'econometrics', operations: ['econometrics.estimate'], requiredSkills: [],
+        accepts: ['application/vnd.da.clean-dataset+json'], produces: ['application/vnd.da.econometrics+json'], defaultRisks: ['read'],
+      },
+      {
+        id: 'enterprise', operations: ['enterprise.analyze'], requiredSkills: [],
+        accepts: ['application/vnd.da.statistics+json', 'application/vnd.da.econometrics+json'],
+        produces: ['application/vnd.da.enterprise-analysis+json'], defaultRisks: ['read'],
+      },
+      {
+        id: 'validation', operations: ['validation.verify'], requiredSkills: [],
+        accepts: ['application/vnd.da.enterprise-analysis+json'], produces: ['application/vnd.da.validation+json'], defaultRisks: ['read'],
+      },
+      {
+        id: 'delivery', operations: ['delivery.publish'], requiredSkills: [],
+        accepts: ['application/vnd.da.validation+json'], produces: ['application/vnd.da.final-artifact'], defaultRisks: ['write'],
+      },
+    ]
+
+    const compiled = compilePlan(multiTargetRequirement, multiTargetCapabilities)
+
+    expect(compiled.stages.map(stage => stage.capability)).toEqual([
+      'acquisition', 'quality', 'statistics', 'enterprise', 'validation', 'delivery',
+    ])
+    expect(compiled.stages.map(stage => stage.dependsOn)).toEqual([
+      [], ['S001-acquisition'], ['S002-quality'], ['S003-statistics'], ['S004-enterprise'], ['S005-validation'],
+    ])
+  })
+
   test('rejects unreachable requested outputs', () => {
     expect(() => compilePlan(requirement, capabilities.filter(item => item.id !== 'delivery'))).toThrowError(
       expect.objectContaining({ code: 'PLAN_OUTPUT_UNREACHABLE' }),

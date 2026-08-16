@@ -1,0 +1,49 @@
+{
+  "schemaVersion": "1.0",
+  "taskId": "20260816-cross-domain",
+  "requirement": {
+    "objective": "采集公开经营数据，完成质量治理、统计分析、企业分析、独立验证并发布最终报告",
+    "availableInputs": [
+      {
+        "path": "input/acquisition-request.json",
+        "mediaType": "application/vnd.da.acquisition-request+json"
+      }
+    ],
+    "requestedOutputs": [
+      {
+        "path": "work/results/statistics.json",
+        "mediaType": "application/vnd.da.statistics+json"
+      },
+      {
+        "path": "work/results/enterprise.json",
+        "mediaType": "application/vnd.da.enterprise-analysis+json"
+      },
+      {
+        "path": "output/final/v1/report.txt",
+        "mediaType": "application/vnd.da.final-artifact"
+      }
+    ],
+    "constraints": ["offline-replay", "zero-network"],
+    "acceptance": [
+      {
+        "id": "A1",
+        "description": "最终报告来自通过验证且精确批准的候选版本"
+      }
+    ]
+  },
+  "candidate": {
+    "version": "v1",
+    "reportPath": "output/candidate/v1/report.txt",
+    "manifestPath": "output/candidate/v1/manifest.json",
+    "report": "offline cross-domain analysis report\n"
+  },
+  "offlineReplay": [
+    { "tool": "scraping_run", "operation": "acquisition.collect", "status": "ok" },
+    { "tool": "worker_run", "operation": "quality.profile", "status": "error", "errorCode": "QUALITY_THRESHOLD_FAILED" },
+    { "tool": "worker_run", "operation": "quality.repair", "status": "ok" },
+    { "tool": "worker_run", "operation": "statistics.describe", "status": "ok" },
+    { "tool": "worker_run", "operation": "enterprise.analyze", "status": "ok" },
+    { "tool": "worker_run", "operation": "validation.verify", "status": "ok" },
+    { "tool": "delivery_publish", "operation": "delivery.produce", "status": "ok" }
+  ]
+}

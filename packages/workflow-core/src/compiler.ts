@@ -12,6 +12,7 @@ import type { CapabilityDescriptor, RequirementSpec } from './types.js'
 
 interface RouteState {
   mediaType: string
+  originMediaType: string
   steps: CapabilityDescriptor[]
 }
 
@@ -24,6 +25,7 @@ function routeKey(route: RouteState): string {
 function compareRoutes(left: RouteState, right: RouteState): number {
   return left.steps.length - right.steps.length
     || routeKey(left).localeCompare(routeKey(right), 'en')
+    || left.originMediaType.localeCompare(right.originMediaType, 'en')
     || left.mediaType.localeCompare(right.mediaType, 'en')
 }
 
@@ -39,17 +41,17 @@ function findRoute(
   targetMediaType: string,
   inputMediaTypes: readonly string[],
   capabilities: readonly CapabilityDescriptor[],
-): CapabilityDescriptor[] {
+): RouteState {
   const queue: RouteState[] = [
     ...new Set(inputMediaTypes),
     '__source__',
-  ].sort().map(mediaType => ({ mediaType, steps: [] }))
+  ].sort().map(mediaType => ({ mediaType, originMediaType: mediaType, steps: [] }))
   const visited = new Set<string>()
 
   while (queue.length > 0) {
     queue.sort(compareRoutes)
     const current = queue.shift()!
-    if (current.steps.length > 0 && current.mediaType === targetMediaType) return current.steps
+    if (current.steps.length > 0 && current.mediaType === targetMediaType) return current
     if (visited.has(current.mediaType)) continue
     visited.add(current.mediaType)
 
@@ -60,7 +62,11 @@ function findRoute(
         : capability.accepts.includes(current.mediaType)
       if (!acceptsCurrent) continue
       for (const produced of [...capability.produces].sort()) {
-        queue.push({ mediaType: produced, steps: [...current.steps, capability] })
+        queue.push({
+          mediaType: produced,
+          originMediaType: current.originMediaType,
+          steps: [...current.steps, capability],
+        })
       }
     }
   }
@@ -118,22 +124,52 @@ export function compilePlan(
   const selected = new Map<string, CapabilityDescriptor>()
   const dependencies = new Map<string, Set<string>>()
   const finalMediaByCapability = new Map<string, Set<string>>()
+  const availableMediaTypes = new Set(inputMediaTypes)
+  const producerByMediaType = new Map<string, string>()
 
-  for (const requestedOutput of [...requirement.requestedOutputs].sort(
-    (left, right) => left.path.localeCompare(right.path, 'en'),
-  )) {
-    const route = findRoute(requestedOutput.mediaType, inputMediaTypes, sortedCapabilities)
-    for (const capability of route) {
+  const requestedOutputs = [...requirement.requestedOutputs]
+    .map(output => ({
+      output,
+      initialRouteLength: findRoute(output.mediaType, inputMediaTypes, sortedCapabilities).steps.length,
+    }))
+    .sort((left, right) => left.initialRouteLength - right.initialRouteLength
+      || left.output.path.localeCompare(right.output.path, 'en')
+      || left.output.mediaType.localeCompare(right.output.mediaType, 'en'))
+
+  for (const { output: requestedOutput } of requestedOutputs) {
+    const existingProducer = producerByMediaType.get(requestedOutput.mediaType)
+    const route = existingProducer === undefined
+      ? findRoute(requestedOutput.mediaType, [...availableMediaTypes], sortedCapabilities)
+      : undefined
+    const routeSteps = route?.steps ?? []
+    for (const capability of routeSteps) {
       selected.set(capability.id, capability)
       if (!dependencies.has(capability.id)) dependencies.set(capability.id, new Set())
     }
-    for (let index = 1; index < route.length; index += 1) {
-      dependencies.get(route[index]!.id)!.add(route[index - 1]!.id)
+    if (route !== undefined && routeSteps.length > 0) {
+      const originProducer = producerByMediaType.get(route.originMediaType)
+      if (originProducer !== undefined && originProducer !== routeSteps[0]!.id) {
+        dependencies.get(routeSteps[0]!.id)!.add(originProducer)
+      }
     }
-    const finalCapability = route.at(-1)!
-    const finalMedia = finalMediaByCapability.get(finalCapability.id) ?? new Set<string>()
+    for (let index = 1; index < routeSteps.length; index += 1) {
+      dependencies.get(routeSteps[index]!.id)!.add(routeSteps[index - 1]!.id)
+    }
+    for (const capability of routeSteps) {
+      for (const mediaType of capability.produces) {
+        availableMediaTypes.add(mediaType)
+        if (!producerByMediaType.has(mediaType)) producerByMediaType.set(mediaType, capability.id)
+      }
+    }
+    const finalCapabilityId = existingProducer ?? routeSteps.at(-1)?.id
+    if (finalCapabilityId === undefined) {
+      workflowError('PLAN_OUTPUT_UNREACHABLE', 'no selected capability can materialize a requested output', {
+        mediaType: requestedOutput.mediaType,
+      })
+    }
+    const finalMedia = finalMediaByCapability.get(finalCapabilityId) ?? new Set<string>()
     finalMedia.add(requestedOutput.mediaType)
-    finalMediaByCapability.set(finalCapability.id, finalMedia)
+    finalMediaByCapability.set(finalCapabilityId, finalMedia)
   }
 
   const orderedCapabilities = topologicalCapabilities(selected, dependencies)

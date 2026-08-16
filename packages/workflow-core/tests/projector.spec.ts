@@ -101,6 +101,24 @@ describe('project', () => {
     ])).toThrowError(expect.objectContaining({ code: 'EVENT_PAYLOAD_INVALID' }))
   })
 
+  test('returns a delivery stage to running after exact delivery approval', () => {
+    const requestDigest = 'd'.repeat(64)
+    const state = project([
+      proposed,
+      approved,
+      event('evt-delivery-start', 'stage.started', {}, 'S001-quality'),
+      event('evt-delivery-request', 'tool.requested', { requestId: 'delivery:request' }, 'S001-quality'),
+      event('evt-delivery-approved', 'delivery.approved', {
+        requestId: 'delivery:request', actor: 'user', requestDigest,
+      }, 'S001-quality'),
+    ])
+
+    expect(state.stages['S001-quality']).toMatchObject({
+      status: 'running', activeRunId: 'run-001', lastEventType: 'delivery.approved',
+    })
+    expect(state.approvals.delivery?.requestDigest).toBe(requestDigest)
+  })
+
   test('requires an explicit retry event before restarting a failed stage', () => {
     const failed = [
       proposed,

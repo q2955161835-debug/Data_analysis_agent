@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest'
 
-import type { StageSpec, WorkflowPlan } from '@data-analysis-agent/contracts'
+import { parseWorkflowPlan, type ArtifactRecord, type StageSpec, type WorkflowPlan } from '@data-analysis-agent/contracts'
 import { CapabilityRegistry } from '../src/capability-registry.js'
 import { assertReplanSafety, revisePlan } from '../src/replanner.js'
 import type { CapabilityDescriptor, ReplanRequest } from '../src/types.js'
@@ -107,6 +107,46 @@ describe('revisePlan', () => {
 
     expect(revised.stages.find(item => item.capability === 'quality')?.id).toBe('S002-quality')
     expect(revised.stages.find(item => item.capability === 'statistics')?.dependsOn).toEqual(['S002-quality'])
+  })
+
+  test('reuses a failed compatible quality stage instead of leaving a dead dependency', () => {
+    const current: WorkflowPlan = {
+      schemaVersion: '1.0', taskId: 'task-quality-retry', planVersion: 1,
+      stages: [
+        stage('S001-acquisition', 'acquisition', 'work/raw.json', 'da/raw'),
+        stage('S002-quality', 'quality', 'work/clean.json', 'da/clean', {
+          operation: 'quality.profile', dependsOn: ['S001-acquisition'],
+          inputs: [{ path: 'work/raw.json', mediaType: 'da/raw' }],
+        }),
+        stage('S003-statistics', 'statistics', 'work/stats.json', 'da/statistics', {
+          dependsOn: ['S002-quality'], inputs: [{ path: 'work/clean.json', mediaType: 'da/clean' }],
+        }),
+      ],
+    }
+    const workerEvidence: ArtifactRecord = {
+      path: 'work/raw.json', mediaType: 'da/raw', sha256: 'a'.repeat(64),
+      bytes: 12, createdAt: '2026-08-16T01:00:00.000Z',
+    }
+    const revised = revisePlan(
+      {
+        ...request(current, 'work/raw.json', 'da/raw', 'failed-assumption'),
+        evidence: [workerEvidence],
+      },
+      registry(
+        capability('quality', ['da/raw'], ['da/clean'], ['quality.profile', 'quality.repair']),
+        capability('statistics', ['da/clean'], ['da/statistics']),
+      ),
+    )
+
+    expect(revised.stages).toHaveLength(3)
+    expect(revised.stages[1]).toMatchObject({
+      id: 'S002-quality', operation: 'quality.repair', dependsOn: ['S001-acquisition'],
+    })
+    expect(revised.stages[2]?.dependsOn).toEqual(['S002-quality'])
+    expect(revised.stages[1]?.inputs).toEqual([{
+      path: 'work/raw.json', mediaType: 'da/raw', sha256: 'a'.repeat(64),
+    }])
+    expect(() => parseWorkflowPlan(revised)).not.toThrow()
   })
 
   test('routes a failed econometrics assumption to its diagnostic operation', () => {
