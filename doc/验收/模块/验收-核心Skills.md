@@ -1,15 +1,15 @@
 # 核心 Skills 模块验收
 
-> 当前状态：L2 验收项草案，等待用户确认后由独立子 agent 执行。
+> 当前状态：2026-08-16 独立 L2 正式验收通过。
 
 ## 汇总表格
 
 | 功能 | 场景 | 等级 | 验证命令或人工检查 | 预期结果 | 当前结果 |
 | --- | --- | --- | --- | --- | --- |
-| Catalog 完整性 | 13 项目录、frontmatter 与来源账本一致 | L2 | `pnpm test:skills` | 13 项均可发现，名称/版本/来源/许可证/工具/风险/目录哈希一致 | 实现自测通过；正式验收未执行 |
-| Harness 加载 | 按需加载与激活审计 | L2 | `pnpm vitest run packages/skills-runtime/tests/loader.spec.ts tests/e2e/offline-adaptive-workflow.spec.ts` | 只加载 catalog 内 Skill；缺工具或风险权限闭合失败；写入激活与工具结果哈希 | 实现自测通过；正式验收未执行 |
-| 业务行为 | 基础、证据、分析交付共 13 项约束 | L2 | `pnpm vitest run packages/skills-runtime/tests/core-*-skills.spec.ts` | 每项关键边界均由静态行为测试覆盖，不是空壳说明 | 实现自测通过；正式验收未执行 |
-| 双层爬虫 | 治理与执行职责分离 | L2 | `pnpm vitest run packages/skills-runtime/tests/core-evidence-skills.spec.ts packages/tools/tests/scraping-tool.spec.ts` | workspace-scraping 只产 CollectionSpec；web-scraping 只执行获批采集；越权 capability 不启动 Worker | 实现自测通过；正式验收未执行 |
+| Catalog 完整性 | 13 项目录、frontmatter 与来源账本一致 | L2 | `pnpm test:skills` | 13 项均可发现，名称/版本/来源/许可证/工具/风险/目录哈希一致 | 通过 |
+| Harness 加载 | 按需加载与激活审计 | L2 | `pnpm vitest run packages/skills-runtime/tests/loader.spec.ts tests/e2e/offline-adaptive-workflow.spec.ts` | 只加载 catalog 内 Skill；缺工具或风险权限闭合失败；写入激活与工具结果哈希 | 通过 |
+| 业务行为 | 基础、证据、分析交付共 13 项约束 | L2 | `pnpm vitest run packages/skills-runtime/tests/core-*-skills.spec.ts` | 每项关键边界均由静态行为测试覆盖，不是空壳说明 | 通过 |
+| 双层爬虫 | 治理与执行职责分离 | L2 | `pnpm vitest run packages/skills-runtime/tests/core-evidence-skills.spec.ts packages/tools/tests/scraping-tool.spec.ts` | workspace-scraping 只产 CollectionSpec；web-scraping 只执行获批采集；越权 capability 不启动 Worker | 通过 |
 
 ## 详细报告
 

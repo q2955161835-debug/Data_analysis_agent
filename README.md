@@ -2,7 +2,7 @@
 
 基于 DeepSeek Harness 的本地优先数据分析 Agent。产品以官方 Web/Headless Profile 为交互入口，以单一自适应 Agent 编排跨阶段任务，并通过受约束的 Python Worker 执行分析与交付。
 
-当前 M1 已完成 Harness 适配层、双入口 Profile 骨架、多任务工作区、稳定契约、数据诚信策略，以及问卷统计与 DOCX 报告的 Worker 迁移。统一阶段 DAG、三道人工门禁、13 个内置核心 Skills 和其余综合分析能力分别在 M2、M3 实现；README 不把计划中能力描述为当前可用。
+当前 M1、M2 已完成并通过独立验收：包括 Harness 适配层、双入口 Profile、多任务工作区、稳定契约、数据诚信策略、统一阶段 DAG、三道人工门禁、13 个内置核心 Skills、工具注册、恢复与会话分叉，以及问卷统计与 DOCX 报告的 Worker 迁移。其余综合分析能力将在 M3 实现；README 不把计划中能力描述为当前可用。
 
 ## 环境要求
 

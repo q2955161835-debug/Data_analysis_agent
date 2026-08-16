@@ -1,14 +1,14 @@
-# M2 Task 9 Harness 工具任务验收草案
+# M2 Task 9 Harness 工具任务验收
 
-> 本文件仅为待确认验收项，尚未启动独立子 agent 正式验收。
+> 用户已于 2026-08-16 确认验收项；独立子 agent 已完成 L2 局部正式验收。
 
 ## 汇总表格
 
 | 涉及模块 | 验收等级 | 验证范围 | 当前结果 | 报告位置 |
 | --- | --- | --- | --- | --- |
-| `packages/tools` | L2 | Worker、采集、交付、注册/卸载 | 未执行正式验收 | 详细报告 1～3 |
-| `packages/profile-data-analysis`、`packages/policies`、`packages/skills-runtime`、`packages/workflow-core` | L2 | 多任务动态策略与 Profile 装配 | 未执行正式验收 | 详细报告 4 |
-| 受影响回归 | L2 | TypeScript/Python、构建、类型、锁文件、Doctor | 未执行正式验收 | 详细报告 5 |
+| `packages/tools` | L2 | Worker、采集、交付、注册/卸载 | 通过：15/15 | 详细报告 1～3 |
+| `packages/profile-data-analysis`、`packages/policies`、`packages/skills-runtime`、`packages/workflow-core` | L2 | 多任务动态策略与 Profile 装配 | 通过：11/11 | 详细报告 4 |
+| 受影响回归 | L2 | TypeScript/Python、构建、类型、锁文件、Doctor | 通过 | 详细报告 5 |
 
 ## 详细报告
 
@@ -44,9 +44,9 @@
 
 ## 问题与风险
 
-- 正式独立验收尚未执行，必须等待用户确认上述验收项。
-- Task 10 的暂停、恢复、重试和会话分叉尚未实现，不属于本任务验收结论。
+- Task 10 和 M2 整体验收分别记录，不用本任务的局部结果替代。
+- 未调用真实 DeepSeek API；该门禁属于 M4。
 
 ## 最终结论
 
-未执行。
+通过。

@@ -1,16 +1,16 @@
 # Harness 工具与 Profile 装配模块验收
 
-> 当前状态：验收项草案，等待用户确认后由独立子 agent 执行。
+> 当前状态：2026-08-16 独立 L2 正式验收通过。
 
 ## 汇总表格
 
 | 功能 | 场景 | 等级 | 验证命令或人工检查 | 预期结果 | 当前结果 |
 | --- | --- | --- | --- | --- | --- |
-| Worker 工具 | 契约、进程失败、超时、取消、stdout 限制、凭据隔离 | L2 | `pnpm vitest run packages/tools/tests/worker-tool.spec.ts` | 所有分支返回稳定契约；子进程关闭；不继承 DeepSeek Key | 未执行正式验收 |
-| 采集工具 | 仅允许 `acquisition.*` 且传递同一取消信号 | L2 | `pnpm vitest run packages/tools/tests/scraping-tool.spec.ts` | 越权能力在启动 Worker 前阻塞，结果经共享 schema 校验 | 未执行正式验收 |
-| 交付工具 | validation、精确 approval、候选防篡改、原子发布 | L2 | `pnpm vitest run packages/tools/tests/delivery-tool.spec.ts` | 只发布已验证且精确批准的候选版本，生成 artifact index，不覆盖 final | 未执行正式验收 |
-| Harness 注册 | 三工具注册、typed schema 与卸载 | L2 | `pnpm vitest run packages/tools/tests/registration.spec.ts` | 仅注册三个项目工具，卸载后无残留 | 未执行正式验收 |
-| Profile 装配 | guard → policy/Skills/workflow → tools，缺工作流状态闭合失败 | L2 | `pnpm vitest run packages/profile-data-analysis/tests/runtime.spec.ts` | Web/Headless 共用真实装配；无显式工作区或状态时拒绝执行 | 未执行正式验收 |
+| Worker 工具 | 契约、进程失败、超时、取消、stdout 限制、凭据隔离 | L2 | `pnpm vitest run packages/tools/tests/worker-tool.spec.ts` | 所有分支返回稳定契约；子进程关闭；不继承 DeepSeek Key | 通过 |
+| 采集工具 | 仅允许 `acquisition.*` 且传递同一取消信号 | L2 | `pnpm vitest run packages/tools/tests/scraping-tool.spec.ts` | 越权能力在启动 Worker 前阻塞，结果经共享 schema 校验 | 通过 |
+| 交付工具 | validation、精确 approval、候选防篡改、原子发布 | L2 | `pnpm vitest run packages/tools/tests/delivery-tool.spec.ts` | 只发布已验证且精确批准的候选版本，生成 artifact index，不覆盖 final | 通过 |
+| Harness 注册 | 三工具注册、typed schema 与卸载 | L2 | `pnpm vitest run packages/tools/tests/registration.spec.ts` | 仅注册三个项目工具，卸载后无残留 | 通过 |
+| Profile 装配 | guard → policy/Skills/workflow → tools，缺工作流状态闭合失败 | L2 | `pnpm vitest run packages/profile-data-analysis/tests/runtime.spec.ts` | Web/Headless 共用真实装配；无显式工作区或状态时拒绝执行 | 通过 |
 
 ## 详细报告
 
