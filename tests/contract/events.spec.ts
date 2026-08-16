@@ -23,6 +23,12 @@ describe('workflow event contract', () => {
     expect(workflowEventSchema.additionalProperties).toBe(false)
   })
 
+  test('accepts an explicit user cancellation event', () => {
+    expect(parseWorkflowEvent({
+      ...validEvent(), eventId: 'evt-cancel', type: 'stage.cancelled', payload: { reason: 'user cancelled' },
+    }).type).toBe('stage.cancelled')
+  })
+
   test.each([
     { schemaVersion: '2.0' },
     { type: 'stage.restarted' },

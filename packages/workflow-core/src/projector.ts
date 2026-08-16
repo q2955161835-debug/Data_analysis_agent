@@ -64,6 +64,18 @@ function assertStatus(
 }
 
 
+function assertActiveRun(event: WorkflowEvent, stage: WorkflowStageState): void {
+  if (stage.activeRunId !== event.runId) {
+    workflowError('WORKFLOW_RUN_ID_MISMATCH', 'stage event does not match the active run', {
+      eventId: event.eventId,
+      stageId: event.stageId,
+      expectedRunId: stage.activeRunId,
+      actualRunId: event.runId,
+    })
+  }
+}
+
+
 function stagesFromPlan(plan: WorkflowPlan): Record<string, WorkflowStageState> {
   return Object.fromEntries(plan.stages.map(stage => [stage.id, { status: 'pending', attempts: 0 }]))
 }
@@ -133,6 +145,7 @@ function artifactRecord(value: unknown): ArtifactRecord {
 export function project(eventValues: Iterable<WorkflowEvent>): WorkflowState {
   let state: WorkflowState | undefined
   const eventIds = new Set<string>()
+  const startedRunIds = new Map<string, string>()
 
   for (const eventValue of eventValues) {
     const event = parseWorkflowEvent(eventValue)
@@ -201,7 +214,12 @@ export function project(eventValues: Iterable<WorkflowEvent>): WorkflowState {
             const stage = state.stages[stageId]
             if (stage === undefined) workflowError('EVENT_STAGE_UNKNOWN', 'replan retry references an unknown stage')
             assertStatus(event, stage, ['failed', 'blocked'])
-            state.stages[stageId] = { status: 'pending', attempts: stage.attempts }
+            state.stages[stageId] = {
+              status: 'pending',
+              attempts: stage.attempts,
+              ...(stage.activeRunId === undefined ? {} : { activeRunId: stage.activeRunId }),
+              lastEventType: 'plan.revised',
+            }
           }
         }
         state.planVersion = revised.planVersion
@@ -213,21 +231,49 @@ export function project(eventValues: Iterable<WorkflowEvent>): WorkflowState {
         }
         const stage = requireStage(state, event)
         assertStatus(event, stage, ['pending'])
-        state.stages[event.stageId!] = { status: 'running', attempts: stage.attempts + 1 }
+        if (
+          stage.activeRunId === event.runId
+          || stage.completedRunId === event.runId
+          || startedRunIds.has(event.runId)
+        ) {
+          workflowError('WORKFLOW_RUN_ID_REUSED', 'each stage attempt requires a new runId', {
+            stageId: event.stageId,
+            runId: event.runId,
+            previousStageId: startedRunIds.get(event.runId),
+          })
+        }
+        startedRunIds.set(event.runId, event.stageId!)
+        state.stages[event.stageId!] = {
+          status: 'running',
+          attempts: stage.attempts + 1,
+          activeRunId: event.runId,
+          lastEventType: 'stage.started',
+        }
         break
       }
       case 'stage.completed': {
         const stage = requireStage(state, event)
+        if (stage.status === 'completed' && stage.completedRunId === event.runId) break
         assertStatus(event, stage, ['running'])
-        state.stages[event.stageId!] = { status: 'completed', attempts: stage.attempts }
+        assertActiveRun(event, stage)
+        state.stages[event.stageId!] = {
+          status: 'completed',
+          attempts: stage.attempts,
+          activeRunId: event.runId,
+          completedRunId: event.runId,
+          lastEventType: 'stage.completed',
+        }
         break
       }
       case 'stage.failed': {
         const stage = requireStage(state, event)
         assertStatus(event, stage, ['running'])
+        assertActiveRun(event, stage)
         state.stages[event.stageId!] = {
           status: 'failed',
           attempts: stage.attempts,
+          activeRunId: event.runId,
+          lastEventType: 'stage.failed',
           lastError: workerIssue(record(event.payload).error),
         }
         break
@@ -235,26 +281,48 @@ export function project(eventValues: Iterable<WorkflowEvent>): WorkflowState {
       case 'stage.blocked': {
         const stage = requireStage(state, event)
         assertStatus(event, stage, ['pending', 'running', 'awaiting_approval'])
+        if (stage.status !== 'pending') assertActiveRun(event, stage)
         const error = record(event.payload).error
         state.stages[event.stageId!] = {
           status: 'blocked',
           attempts: stage.attempts,
+          ...(stage.activeRunId === undefined ? {} : { activeRunId: stage.activeRunId }),
+          lastEventType: 'stage.blocked',
           ...(error === undefined ? {} : { lastError: workerIssue(error) }),
+        }
+        break
+      }
+      case 'stage.cancelled': {
+        const stage = requireStage(state, event)
+        assertStatus(event, stage, ['pending', 'running', 'awaiting_approval'])
+        if (stage.status !== 'pending') assertActiveRun(event, stage)
+        requiredString(record(event.payload), 'reason')
+        state.stages[event.stageId!] = {
+          status: 'cancelled',
+          attempts: stage.attempts,
+          ...(stage.activeRunId === undefined ? {} : { activeRunId: stage.activeRunId }),
+          lastEventType: 'stage.cancelled',
         }
         break
       }
       case 'stage.retry-requested': {
         const stage = requireStage(state, event)
-        assertStatus(event, stage, ['failed', 'blocked'])
+        assertStatus(event, stage, ['failed', 'blocked', 'cancelled'])
         requiredString(record(event.payload), 'reason')
-        state.stages[event.stageId!] = { status: 'pending', attempts: stage.attempts }
+        state.stages[event.stageId!] = {
+          status: 'pending',
+          attempts: stage.attempts,
+          ...(stage.activeRunId === undefined ? {} : { activeRunId: stage.activeRunId }),
+          lastEventType: 'stage.retry-requested',
+        }
         break
       }
       case 'tool.requested': {
         const stage = requireStage(state, event)
         assertStatus(event, stage, ['running'])
+        assertActiveRun(event, stage)
         requiredString(record(event.payload), 'requestId')
-        state.stages[event.stageId!] = { ...stage, status: 'awaiting_approval' }
+        state.stages[event.stageId!] = { ...stage, status: 'awaiting_approval', lastEventType: 'tool.requested' }
         break
       }
       case 'tool.approved': {
@@ -263,7 +331,8 @@ export function project(eventValues: Iterable<WorkflowEvent>): WorkflowState {
         if (event.stageId !== undefined) {
           const stage = requireStage(state, event)
           assertStatus(event, stage, ['awaiting_approval'])
-          state.stages[event.stageId] = { ...stage, status: 'running' }
+          assertActiveRun(event, stage)
+          state.stages[event.stageId] = { ...stage, status: 'running', lastEventType: 'tool.approved' }
         }
         break
       }
@@ -273,13 +342,35 @@ export function project(eventValues: Iterable<WorkflowEvent>): WorkflowState {
         if (event.stageId !== undefined) {
           const stage = requireStage(state, event)
           assertStatus(event, stage, ['awaiting_approval'])
-          state.stages[event.stageId] = { ...stage, status: 'blocked' }
+          assertActiveRun(event, stage)
+          state.stages[event.stageId] = { ...stage, status: 'blocked', lastEventType: 'tool.denied' }
         }
         break
       }
-      case 'artifact.published':
-        state.artifacts.push(artifactRecord(record(event.payload).artifact))
+      case 'artifact.published': {
+        const artifact = artifactRecord(record(event.payload).artifact)
+        const existing = state.artifacts.find(candidate => candidate.path === artifact.path)
+        if (existing !== undefined) {
+          if (
+            existing.sha256 !== artifact.sha256
+            || existing.bytes !== artifact.bytes
+            || existing.mediaType !== artifact.mediaType
+          ) {
+            workflowError('ARTIFACT_PUBLICATION_CONFLICT', 'an artifact path cannot be republished with different content', {
+              path: artifact.path,
+            })
+          }
+        } else {
+          state.artifacts.push(artifact)
+        }
+        if (event.stageId !== undefined) {
+          const stage = requireStage(state, event)
+          assertStatus(event, stage, ['running'])
+          assertActiveRun(event, stage)
+          state.stages[event.stageId] = { ...stage, lastEventType: 'artifact.published' }
+        }
         break
+      }
       case 'delivery.approved': {
         const [requestId, decision] = approval(event, 'approved')
         state.approvals[requestId] = decision

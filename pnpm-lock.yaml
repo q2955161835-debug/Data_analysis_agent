@@ -208,6 +208,12 @@ importers:
       '@data-analysis-agent/contracts':
         specifier: workspace:*
         version: link:../contracts
+      '@data-analysis-agent/harness-adapter':
+        specifier: workspace:*
+        version: link:../harness-adapter
+      '@data-analysis-agent/workspace':
+        specifier: workspace:*
+        version: link:../workspace
     devDependencies:
       typescript:
         specifier: ^6.0.3

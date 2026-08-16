@@ -1,6 +1,7 @@
 import type {
   ArtifactRecord,
   StageStatus,
+  WorkflowEventType,
   WorkerIssue,
 } from '@data-analysis-agent/contracts'
 
@@ -9,6 +10,9 @@ export interface WorkflowStageState {
   status: StageStatus
   attempts: number
   lastError?: WorkerIssue
+  activeRunId?: string
+  completedRunId?: string
+  lastEventType?: WorkflowEventType
 }
 
 

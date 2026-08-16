@@ -43,7 +43,7 @@ export interface ProjectSessionEventSummary {
 
 
 function safeIdentifier(value: unknown): string | undefined {
-  return typeof value === 'string' && /^[A-Za-z0-9._:-]{1,128}$/u.test(value) ? value : undefined
+  return typeof value === 'string' && /^[\p{L}\p{N}._:-]{1,128}$/u.test(value) ? value : undefined
 }
 
 
@@ -127,7 +127,14 @@ export async function forkHarnessSession(
   if (source === undefined) {
     throw new HarnessAdapterError('HARNESS_SESSION_NOT_FOUND', `Session ${sourceSessionId} was not found`)
   }
-  const fork = functionAt(sessions, 'fork')
+  const forkCandidate = record(sessions)?.fork
+  if (typeof forkCandidate !== 'function') {
+    throw new HarnessAdapterError(
+      'HARNESS_SESSION_FORK_UNSUPPORTED',
+      'This Harness runtime does not expose boundary session fork',
+    )
+  }
+  const fork = forkCandidate.bind(sessions) as UnknownFunction
   await Promise.resolve(fork(sourceSessionId, eventSequence(source, boundaryEventId), childSessionId))
 }
 

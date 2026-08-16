@@ -20,7 +20,7 @@ describe('HarnessBridge sessions, skills, and approval', () => {
       status: 'ok',
       reasoning: secret,
       data: {
-        taskId: 'task-1',
+        taskId: '20260816-中文任务',
         runId: 'run-1',
         stageId: 'stage-1',
         toolCallId: 'tool-1',
@@ -34,7 +34,7 @@ describe('HarnessBridge sessions, skills, and approval', () => {
       kind: 'tool/result',
       sequence: 1,
       eventId: 'upstream-1',
-      taskId: 'task-1',
+      taskId: '20260816-中文任务',
       runId: 'run-1',
       stageId: 'stage-1',
       toolCallId: 'tool-1',
@@ -50,6 +50,17 @@ describe('HarnessBridge sessions, skills, and approval', () => {
     await bridge.forkSession('source', 'evt-7', 'child')
 
     expect(context.sessions.forks).toEqual([['source', 7, 'child']])
+  })
+
+  test('reports an unsupported boundary fork instead of simulating success', async () => {
+    const context = createFakeContext()
+    ;(context.sessions as { fork?: unknown }).fork = undefined
+    const bridge = createHarnessBridge(context)
+
+    await expect(bridge.forkSession('source', 'evt-7', 'child')).rejects.toEqual(
+      expect.objectContaining<Partial<HarnessAdapterError>>({ code: 'HARNESS_SESSION_FORK_UNSUPPORTED' }),
+    )
+    expect(context.sessions.forks).toEqual([])
   })
 
   test('lists and loads skills with the same workspace context', async () => {

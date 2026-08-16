@@ -14,7 +14,9 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@data-analysis-agent/contracts": "workspace:*"
+    "@data-analysis-agent/contracts": "workspace:*",
+    "@data-analysis-agent/harness-adapter": "workspace:*",
+    "@data-analysis-agent/workspace": "workspace:*"
   },
   "devDependencies": {
     "typescript": "^6.0.3"

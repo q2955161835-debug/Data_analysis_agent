@@ -31,12 +31,13 @@ function event(
   payload: Record<string, unknown> = {},
   stageId?: string,
   occurredAt = '2026-08-16T01:00:00.000Z',
+  runId = 'run-001',
 ): WorkflowEvent {
   return {
     schemaVersion: '1.0',
     eventId,
     taskId: plan.taskId,
-    runId: 'run-001',
+    runId,
     ...(stageId === undefined ? {} : { stageId }),
     type,
     occurredAt,
@@ -63,7 +64,10 @@ describe('project', () => {
 
     expect(first).toEqual(second)
     expect(first.planVersion).toBe(1)
-    expect(first.stages['S001-quality']).toEqual({ status: 'completed', attempts: 1 })
+    expect(first.stages['S001-quality']).toEqual({
+      status: 'completed', attempts: 1, activeRunId: 'run-001', completedRunId: 'run-001',
+      lastEventType: 'stage.completed',
+    })
     expect(first.approvals['approval-plan-v1']).toMatchObject({ decision: 'approved', actor: 'user' })
     expect(first.lastEventId).toBe('evt-4')
   })
@@ -114,9 +118,11 @@ describe('project', () => {
     const retried = project([
       ...failed,
       event('evt-5', 'stage.retry-requested', { reason: 'operator approved retry' }, 'S001-quality'),
-      event('evt-6', 'stage.started', {}, 'S001-quality'),
+      event('evt-6', 'stage.started', {}, 'S001-quality', '2026-08-16T01:00:00.000Z', 'run-002'),
     ])
-    expect(retried.stages['S001-quality']).toEqual({ status: 'running', attempts: 2 })
+    expect(retried.stages['S001-quality']).toEqual({
+      status: 'running', attempts: 2, activeRunId: 'run-002', lastEventType: 'stage.started',
+    })
   })
 
   test('applies a one-version replan without deleting completed stage history', () => {
@@ -145,7 +151,10 @@ describe('project', () => {
     ])
 
     expect(state.planVersion).toBe(2)
-    expect(state.stages['S001-quality']).toEqual({ status: 'completed', attempts: 1 })
+    expect(state.stages['S001-quality']).toEqual({
+      status: 'completed', attempts: 1, activeRunId: 'run-001', completedRunId: 'run-001',
+      lastEventType: 'stage.completed',
+    })
     expect(state.stages['S002-statistics']).toEqual({ status: 'pending', attempts: 0 })
   })
 
@@ -164,5 +173,26 @@ describe('project', () => {
     expect(() => project([unsupported])).toThrowError(
       expect.objectContaining({ code: 'CONTRACT_SCHEMA_INVALID' }),
     )
+  })
+
+  test('requires runId uniqueness across all stage attempts in one task', () => {
+    const secondStagePlan: WorkflowPlan = {
+      ...plan,
+      stages: [
+        ...plan.stages,
+        {
+          ...plan.stages[0]!, id: 'S002-statistics', capability: 'statistics',
+          operation: 'statistics.describe', dependsOn: ['S001-quality'],
+          outputs: [{ path: 'work/statistics.json', mediaType: 'application/json' }],
+        },
+      ],
+    }
+    expect(() => project([
+      { ...proposed, payload: { plan: secondStagePlan } },
+      approved,
+      event('evt-global-run-1', 'stage.started', {}, 'S001-quality'),
+      event('evt-global-run-2', 'stage.completed', {}, 'S001-quality'),
+      event('evt-global-run-3', 'stage.started', {}, 'S002-statistics'),
+    ])).toThrowError(expect.objectContaining({ code: 'WORKFLOW_RUN_ID_REUSED' }))
   })
 })
