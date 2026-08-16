@@ -16,6 +16,7 @@ node_modules/
 .next/
 dist/
 out/
+*.tsbuildinfo
 
 # Tauri / Rust
 apps/desktop/src-tauri/target/
