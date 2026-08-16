@@ -70,4 +70,51 @@ describe('Harness registry version resolution', () => {
     expect(channelRoot).toBe('D:\\isolated-project\\try\\compat\\previous-1')
     expect(() => compatibilityChannelRoot('../outside', 'D:/isolated-project')).toThrow('COMPAT_CHANNEL_INVALID')
   })
+
+  test('uses common stable releases exclusively when any common stable history exists', () => {
+    const releases = {
+      '0.1.0-rc.9': { tarball: 'https://registry.example/rc.tgz' },
+      '0.1.0': { tarball: 'https://registry.example/stable1.tgz' },
+      '0.1.1': { tarball: 'https://registry.example/stable2.tgz' },
+      '0.2.0': { tarball: 'https://registry.example/stable3.tgz' },
+    }
+    const times = Object.fromEntries(Object.keys(releases).map((version, index) => [
+      version, `2026-05-0${index + 1}T00:00:00.000Z`,
+    ]))
+
+    expect(selectCompatibleVersions([catalog(releases, times), catalog(releases, times), catalog(releases, times)])).toEqual([
+      '0.2.0', '0.1.1', '0.1.0',
+    ])
+  })
+
+  test('uses RC history only when stable versions are absent and does not let alpha or beta outrank RC', () => {
+    const prereleases = {
+      '0.1.0-alpha.9': { tarball: 'https://registry.example/alpha.tgz' },
+      '0.1.0-beta.9': { tarball: 'https://registry.example/beta.tgz' },
+      '0.1.0-rc.2': { tarball: 'https://registry.example/rc2.tgz' },
+      '0.1.0-rc.3': { tarball: 'https://registry.example/rc3.tgz' },
+      '0.1.0-rc.6': { tarball: 'https://registry.example/rc6.tgz' },
+    }
+    const times = Object.fromEntries(Object.keys(prereleases).map((version, index) => [
+      version, `2026-06-0${index + 1}T00:00:00.000Z`,
+    ]))
+
+    expect(selectCompatibleVersions([catalog(prereleases, times), catalog(prereleases, times), catalog(prereleases, times)])).toEqual([
+      '0.1.0-rc.6', '0.1.0-rc.3', '0.1.0-rc.2',
+    ])
+  })
+
+  test('does not fill an insufficient stable history with release candidates', () => {
+    const releases = {
+      '0.1.0-rc.9': { tarball: 'https://registry.example/rc.tgz' },
+      '0.1.0': { tarball: 'https://registry.example/stable1.tgz' },
+      '0.1.1': { tarball: 'https://registry.example/stable2.tgz' },
+    }
+    const times = Object.fromEntries(Object.keys(releases).map((version, index) => [
+      version, `2026-07-0${index + 1}T00:00:00.000Z`,
+    ]))
+
+    expect(() => selectCompatibleVersions([catalog(releases, times), catalog(releases, times), catalog(releases, times)]))
+      .toThrow('HARNESS_VERSION_HISTORY_INSUFFICIENT')
+  })
 })

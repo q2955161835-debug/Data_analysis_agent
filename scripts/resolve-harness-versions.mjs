@@ -77,15 +77,26 @@ function isPublishedVersion(catalog, version) {
 }
 
 
+function releaseTrack(version) {
+  const parsed = parseVersion(version)
+  if (parsed === undefined) return 'other'
+  if (parsed.prerelease === '') return 'stable'
+  return /^rc(?:\.|$)/iu.test(parsed.prerelease) ? 'rc' : 'other'
+}
+
+
 export function selectCompatibleVersions(catalogs, count = 3) {
   if (!Array.isArray(catalogs) || catalogs.length !== HARNESS_SURFACES.length) {
     throw new Error('HARNESS_REGISTRY_CATALOGS_INVALID')
   }
-  const candidates = Object.keys(record(catalogs[0]).versions ?? {})
+  const common = Object.keys(record(catalogs[0]).versions ?? {})
     .filter(version => catalogs.every(catalog => isPublishedVersion(catalog, version)))
     .sort((left, right) => compareVersions(right, left))
+  const stable = common.filter(version => releaseTrack(version) === 'stable')
+  const candidates = stable.length > 0 ? stable : common.filter(version => releaseTrack(version) === 'rc')
   if (candidates.length < count) {
-    throw new Error(`HARNESS_VERSION_HISTORY_INSUFFICIENT: expected ${count}, found ${candidates.length}`)
+    const track = stable.length > 0 ? 'stable' : 'rc'
+    throw new Error(`HARNESS_VERSION_HISTORY_INSUFFICIENT: ${track}, expected ${count}, found ${candidates.length}`)
   }
   return candidates.slice(0, count)
 }
