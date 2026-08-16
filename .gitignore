@@ -31,6 +31,8 @@ Thumbs.db
 
 # 临时
 try/*.tmp
+try/compat/*
+!try/compat/README.md
 *.log
 .worktrees/
 .dsh/
