@@ -166,6 +166,42 @@ def _manifest_entry(output_dir: str, path: Path, sources: list[str]) -> dict[str
     }
 
 
+def _claim_map(
+    loaded: dict[str, _LoadedSource],
+    *,
+    task_root: Path,
+    rendered_locations: list[str],
+) -> list[dict[str, object]]:
+    claims: list[dict[str, object]] = []
+    for source_path, source in sorted(loaded.items()):
+        source_hash = _sha256(resolve_in_task(task_root, source_path, must_exist=True))
+        if source.payload is not None:
+            for field, value in sorted(source.payload.items()):
+                if field in {"rows", "units"} or not isinstance(value, (str, int, float, bool)):
+                    continue
+                token = str(field).replace("~", "~0").replace("/", "~1")
+                claims.append({
+                    "claimId": f"{source_path}:{field}", "sourceArtifact": source_path,
+                    "sourceSha256": source_hash, "locator": f"/{token}", "value": value,
+                    "renderedLocations": rendered_locations,
+                })
+        if source.frame is not None:
+            claims.append({
+                "claimId": f"{source_path}:sample-size", "sourceArtifact": source_path,
+                "sourceSha256": source_hash, "locator": "csv:count", "value": len(source.frame),
+                "renderedLocations": rendered_locations,
+            })
+            for field in source.frame.columns:
+                numeric = pd.to_numeric(source.frame[field], errors="coerce")
+                if numeric.notna().any() and numeric.notna().all():
+                    claims.append({
+                        "claimId": f"{source_path}:sum:{field}", "sourceArtifact": source_path,
+                        "sourceSha256": source_hash, "locator": f"csv:sum:{field}", "value": float(numeric.sum()),
+                        "renderedLocations": rendered_locations,
+                    })
+    return claims
+
+
 def build_delivery(request: WorkerRequest, spec: DeliverySpec) -> WorkerResponse:
     if not _RUN_ID.fullmatch(request.run_id):
         raise WorkerFailure("DELIVERY_RUN_ID_INVALID", "Delivery runId must use a safe stable identifier")
@@ -278,8 +314,14 @@ def build_delivery(request: WorkerRequest, spec: DeliverySpec) -> WorkerResponse
             "language": spec.language,
             "candidateOnly": True,
             "generatorVersion": GENERATOR_VERSION,
+            "planVersion": spec.plan_version,
             "specSha256": spec_hash,
             "artifacts": entries,
+            "claimMap": _claim_map(
+                loaded,
+                task_root=task_root,
+                rendered_locations=[name for name in expected_names if name != "manifest.json"],
+            ),
         }
         manifest_path = staging / "manifest.json"
         manifest_path.write_text(

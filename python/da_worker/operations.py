@@ -7,6 +7,7 @@ from .capabilities.delivery.contracts import DeliverySpec
 from .capabilities.econometrics.contracts import DidParams, IvParams, PanelParams, TimeSeriesParams
 from .capabilities.enterprise.contracts import CohortParams, KpiParams, VarianceParams
 from .capabilities.quality.contracts import QualityCleanParameters, QualityProfileParameters
+from .capabilities.validation.contracts import ValidationParameters
 from .capabilities.statistics.contracts import (
     CorrelationParams,
     DescriptiveParams,
@@ -145,6 +146,18 @@ def create_default_registry() -> OperationRegistry:
             required_skills=("deliverable-production",),
             default_risks=("external_code", "read", "write"),
             handler=_lazy_handler("da_worker.capabilities.delivery.package", "run_delivery_package"),
+        )
+    )
+    registry.register(
+        OperationDefinition(
+            capability="validation",
+            operation="validation.verify",
+            parameter_model=ValidationParameters,
+            input_media_types=("application/vnd.da.candidate-manifest+json",),
+            output_media_types=("application/vnd.da.validation+json",),
+            required_skills=("delivery-validation",),
+            default_risks=("external_code", "read", "write"),
+            handler=_lazy_handler("da_worker.capabilities.validation.service", "validate_delivery"),
         )
     )
     for operation, parameters, handler in [

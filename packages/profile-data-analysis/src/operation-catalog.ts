@@ -50,6 +50,15 @@ const OPERATIONS: readonly ProfileOperationDescriptor[] = [
     ],
     defaultRisks: ['external_code', 'read', 'write'],
   },
+  {
+    capability: 'delivery',
+    operation: 'delivery.publish',
+    execution: 'harness-tool',
+    requiredSkills: ['delivery-validation'],
+    accepts: ['application/vnd.da.validation+json'],
+    produces: ['application/vnd.da.final-artifact'],
+    defaultRisks: ['write'],
+  },
   ...[
     'econometrics.did',
     'econometrics.iv',
@@ -176,6 +185,15 @@ const OPERATIONS: readonly ProfileOperationDescriptor[] = [
       'application/json',
       'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
     ],
+    defaultRisks: ['external_code', 'read', 'write'],
+  },
+  {
+    capability: 'validation',
+    operation: 'validation.verify',
+    execution: 'worker',
+    requiredSkills: ['delivery-validation'],
+    accepts: ['application/vnd.da.candidate-manifest+json'],
+    produces: ['application/vnd.da.validation+json'],
     defaultRisks: ['external_code', 'read', 'write'],
   },
 ]

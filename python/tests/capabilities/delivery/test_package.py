@@ -83,6 +83,9 @@ def test_delivery_package_writes_only_candidate_artifacts_and_bound_manifest(tmp
     assert manifest["schemaVersion"] == "1.0"
     assert manifest["runId"] == "run-delivery"
     assert manifest["generatorVersion"] == "0.1.0"
+    assert manifest["planVersion"] == 1
+    assert manifest["claimMap"]
+    assert all({"claimId", "sourceArtifact", "sourceSha256", "locator", "value", "renderedLocations"} <= set(claim) for claim in manifest["claimMap"])
     assert len(manifest["specSha256"]) == 64
     assert len(manifest["artifacts"]) == 4
     for artifact in manifest["artifacts"]:

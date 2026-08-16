@@ -1,9 +1,10 @@
 import { createHash, randomUUID } from 'node:crypto'
+import type { Dirent } from 'node:fs'
 import {
-  copyFile,
   lstat,
   mkdir,
   readFile,
+  readdir,
   realpath,
   rename,
   rm,
@@ -61,11 +62,19 @@ interface CandidateFile {
 }
 
 
-interface CandidateManifest {
+interface LegacyCandidateManifest {
   schemaVersion: '1.0'
   candidateVersion: string
   files: CandidateFile[]
 }
+
+interface M3CandidateManifest {
+  schemaVersion: '1.0'
+  runId: string
+  artifacts: CandidateFile[]
+}
+
+type CandidateManifest = LegacyCandidateManifest | M3CandidateManifest
 
 
 function fail(code: string, message: string): never {
@@ -156,19 +165,9 @@ async function readVerifiedFile(
 }
 
 
-function parseManifest(value: Buffer): CandidateManifest {
-  let parsed: unknown
-  try { parsed = JSON.parse(value.toString('utf8')) }
-  catch { return fail('DELIVERY_MANIFEST_INVALID', 'Candidate manifest is not valid JSON') }
-  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-    return fail('DELIVERY_MANIFEST_INVALID', 'Candidate manifest must be an object')
-  }
-  const source = parsed as Record<string, unknown>
-  if (source.schemaVersion !== '1.0' || typeof source.candidateVersion !== 'string' || !IDENTIFIER.test(source.candidateVersion)) {
-    return fail('DELIVERY_MANIFEST_INVALID', 'Candidate manifest version is invalid')
-  }
-  if (!Array.isArray(source.files)) return fail('DELIVERY_MANIFEST_INVALID', 'Candidate manifest files are required')
-  const files = source.files.map((value): CandidateFile => {
+function parseEntries(source: Record<string, unknown>, key: 'files' | 'artifacts'): CandidateFile[] {
+  if (!Array.isArray(source[key])) return fail('DELIVERY_MANIFEST_INVALID', `Candidate manifest ${key} are required`)
+  return source[key].map((value): CandidateFile => {
     if (typeof value !== 'object' || value === null || Array.isArray(value)) {
       return fail('DELIVERY_MANIFEST_INVALID', 'Candidate manifest file record is invalid')
     }
@@ -180,22 +179,32 @@ function parseManifest(value: Buffer): CandidateManifest {
       || !Number.isSafeInteger(file.bytes)
       || (file.bytes as number) < 0
       || typeof file.mediaType !== 'string'
-    ) {
-      return fail('DELIVERY_MANIFEST_INVALID', 'Candidate manifest file metadata is invalid')
-    }
+    ) fail('DELIVERY_MANIFEST_INVALID', 'Candidate manifest file metadata is invalid')
     assertRelativeArtifactPath(file.path)
-    return {
-      path: file.path,
-      sha256: file.sha256,
-      bytes: file.bytes as number,
-      mediaType: file.mediaType,
-    }
+    return { path: file.path, sha256: file.sha256, bytes: file.bytes as number, mediaType: file.mediaType }
   })
-  return { schemaVersion: '1.0', candidateVersion: source.candidateVersion, files }
+}
+
+function parseManifest(value: Buffer): CandidateManifest {
+  let parsed: unknown
+  try { parsed = JSON.parse(value.toString('utf8')) }
+  catch { return fail('DELIVERY_MANIFEST_INVALID', 'Candidate manifest is not valid JSON') }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    return fail('DELIVERY_MANIFEST_INVALID', 'Candidate manifest must be an object')
+  }
+  const source = parsed as Record<string, unknown>
+  if (source.schemaVersion !== '1.0') return fail('DELIVERY_MANIFEST_INVALID', 'Candidate manifest schema is invalid')
+  if (typeof source.runId === 'string' && IDENTIFIER.test(source.runId)) {
+    return { schemaVersion: '1.0', runId: source.runId, artifacts: parseEntries(source, 'artifacts') }
+  }
+  if (typeof source.candidateVersion === 'string' && IDENTIFIER.test(source.candidateVersion)) {
+    return { schemaVersion: '1.0', candidateVersion: source.candidateVersion, files: parseEntries(source, 'files') }
+  }
+  return fail('DELIVERY_MANIFEST_INVALID', 'Candidate manifest run or version is invalid')
 }
 
 
-function parseValidation(value: Buffer): { status: 'pass' | 'fail'; candidateManifestSha256: string } {
+function parseValidation(value: Buffer): { status: 'passed' | 'failed' | 'blocked'; candidateManifestSha256: string } {
   let parsed: unknown
   try { parsed = JSON.parse(value.toString('utf8')) }
   catch { return fail('DELIVERY_VALIDATION_INVALID', 'Validation artifact is not valid JSON') }
@@ -205,7 +214,7 @@ function parseValidation(value: Buffer): { status: 'pass' | 'fail'; candidateMan
   const source = parsed as Record<string, unknown>
   if (
     source.schemaVersion !== '1.0'
-    || (source.status !== 'pass' && source.status !== 'fail')
+    || !['pass', 'fail', 'passed', 'failed', 'blocked'].includes(String(source.status))
     || typeof source.candidateManifestSha256 !== 'string'
     || !SHA256.test(source.candidateManifestSha256)
     || !Array.isArray(source.checks)
@@ -213,9 +222,32 @@ function parseValidation(value: Buffer): { status: 'pass' | 'fail'; candidateMan
     return fail('DELIVERY_VALIDATION_INVALID', 'Validation artifact schema is invalid')
   }
   return {
-    status: source.status,
+    status: source.status === 'pass' ? 'passed' : source.status === 'fail' ? 'failed' : source.status as 'passed' | 'failed' | 'blocked',
     candidateManifestSha256: source.candidateManifestSha256,
   }
+}
+
+
+function manifestFiles(manifest: CandidateManifest): CandidateFile[] {
+  return 'runId' in manifest ? manifest.artifacts : manifest.files
+}
+
+
+function candidatePrefix(manifest: CandidateManifest): string {
+  return `output/candidate/${'runId' in manifest ? manifest.runId : manifest.candidateVersion}/`
+}
+
+
+async function finalVersion(finalRoot: string, manifest: CandidateManifest): Promise<string> {
+  if (!('runId' in manifest)) return manifest.candidateVersion
+  let entries: Dirent<string>[] = []
+  try { entries = await readdir(finalRoot, { withFileTypes: true }) }
+  catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error }
+  const versions = entries
+    .filter(entry => entry.isDirectory() && /^v\d{3,}$/u.test(entry.name))
+    .map(entry => Number(entry.name.slice(1)))
+    .filter(Number.isSafeInteger)
+  return `v${String((versions.length === 0 ? 0 : Math.max(...versions)) + 1).padStart(3, '0')}`
 }
 
 
@@ -329,7 +361,7 @@ export function createDeliveryTool(options: DeliveryToolOptions): ProjectToolDef
         fail('DELIVERY_VALIDATION_STALE', 'Validation artifact size changed')
       }
       const validation = parseValidation(validationContents)
-      if (validation.status !== 'pass') fail('DELIVERY_VALIDATION_FAILED', 'Delivery validation did not pass')
+      if (validation.status !== 'passed') fail('DELIVERY_VALIDATION_FAILED', 'Delivery validation did not pass')
 
       const manifestRef = request.artifacts.find(artifact => artifact.mediaType === MANIFEST_MEDIA_TYPE)
       if (manifestRef === undefined) fail('DELIVERY_MANIFEST_REQUIRED', 'Candidate manifest is required')
@@ -338,40 +370,42 @@ export function createDeliveryTool(options: DeliveryToolOptions): ProjectToolDef
         fail('DELIVERY_VALIDATION_STALE', 'Validation does not cover this candidate manifest')
       }
       const manifest = parseManifest(manifestContents)
-      const candidatePrefix = `output/candidate/${manifest.candidateVersion}/`
+      if ('runId' in manifest && manifest.runId !== request.runId) {
+        fail('DELIVERY_MANIFEST_INVALID', 'Candidate manifest run does not match the delivery request')
+      }
+      const sourcePrefix = candidatePrefix(manifest)
+      const files = manifestFiles(manifest)
       const requested = new Map(request.artifacts.map(artifact => [artifact.path, artifact]))
       if (requested.size !== request.artifacts.length) {
         fail('DELIVERY_ARTIFACT_MISMATCH', 'Delivery request contains duplicate artifact paths')
       }
-      if (!manifestRef.path.startsWith(candidatePrefix)) {
+      if (!manifestRef.path.startsWith(sourcePrefix)) {
         fail('DELIVERY_MANIFEST_INVALID', 'Candidate manifest is outside its declared version')
       }
-      for (const entry of manifest.files) {
+      for (const entry of files) {
         const artifact = requested.get(entry.path)
         if (
           artifact === undefined
           || artifact.sha256 !== entry.sha256
           || artifact.mediaType !== entry.mediaType
-          || !entry.path.startsWith(candidatePrefix)
+          || !entry.path.startsWith(sourcePrefix)
         ) {
           fail('DELIVERY_ARTIFACT_MISMATCH', `Manifest entry is not exactly requested: ${entry.path}`)
         }
       }
-      if (requested.size !== manifest.files.length + 1) {
+      if (requested.size !== files.length + 1) {
         fail('DELIVERY_ARTIFACT_MISMATCH', 'Requested artifacts differ from the candidate manifest')
       }
 
-      const sourceContents = new Map<string, Buffer>()
       for (const artifact of request.artifacts) {
-        if (!artifact.path.startsWith(candidatePrefix)) {
+        if (!artifact.path.startsWith(sourcePrefix)) {
           fail('DELIVERY_ARTIFACT_MISMATCH', `Artifact is outside the candidate version: ${artifact.path}`)
         }
         const contents = await readVerifiedFile(request.taskRoot, artifact, 'DELIVERY_ARTIFACT_MISMATCH')
-        const manifestEntry = manifest.files.find(entry => entry.path === artifact.path)
+        const manifestEntry = files.find(entry => entry.path === artifact.path)
         if (manifestEntry !== undefined && contents.byteLength !== manifestEntry.bytes) {
           fail('DELIVERY_ARTIFACT_MISMATCH', `Artifact size changed: ${artifact.path}`)
         }
-        sourceContents.set(artifact.path, contents)
       }
 
       const authorization = authorizeTool(createDeliveryApprovalRequest(request), state)
@@ -380,7 +414,8 @@ export function createDeliveryTool(options: DeliveryToolOptions): ProjectToolDef
       if (signal.aborted) fail('DELIVERY_CANCELLED', 'Delivery was cancelled')
 
       const finalRoot = path.join(request.taskRoot, 'output', 'final')
-      const targetRoot = path.join(finalRoot, manifest.candidateVersion)
+      const version = await finalVersion(finalRoot, manifest)
+      const targetRoot = path.join(finalRoot, version)
       if (await pathExists(targetRoot)) fail('DELIVERY_FINAL_EXISTS', 'Final delivery version already exists')
       await mkdir(finalRoot, { recursive: true })
       const [realTaskRoot, realFinalRoot] = await Promise.all([
@@ -390,39 +425,68 @@ export function createDeliveryTool(options: DeliveryToolOptions): ProjectToolDef
       if (!pathIsContained(realTaskRoot, realFinalRoot)) {
         fail('DELIVERY_PATH_ESCAPE', 'Final delivery directory resolves outside taskRoot')
       }
-      const stagingRoot = path.join(finalRoot, `.${manifest.candidateVersion}.${randomUUID()}.tmp`)
+      const stagingRoot = path.join(finalRoot, `.${version}.${randomUUID()}.tmp`)
+      const workflowRoot = path.join(request.taskRoot, 'work', 'workflow')
+      const workflowIndex = path.join(workflowRoot, 'artifact-index.jsonl')
+      const workflowIndexTemp = path.join(workflowRoot, `.artifact-index.${randomUUID()}.tmp`)
       const createdAt = options.now?.() ?? new Date().toISOString()
       const published: ArtifactRecord[] = []
+      let finalPublished = false
+      let indexPublished = false
+      let previousIndex: Buffer | undefined
       try {
         await mkdir(stagingRoot, { recursive: false })
         for (const artifact of request.artifacts) {
           if (signal.aborted) fail('DELIVERY_CANCELLED', 'Delivery was cancelled')
-          const relative = artifact.path.slice(candidatePrefix.length)
+          const relative = artifact.path.slice(sourcePrefix.length)
           if (relative.length === 0) fail('DELIVERY_ARTIFACT_MISMATCH', 'Candidate artifact path is incomplete')
           const destination = path.join(stagingRoot, ...relative.split('/'))
           await mkdir(path.dirname(destination), { recursive: true })
-          const source = path.join(request.taskRoot, ...artifact.path.split('/'))
-          await copyFile(source, destination)
-          const finalPath = `output/final/${manifest.candidateVersion}/${relative}`
-          published.push(finalRecord(finalPath, sourceContents.get(artifact.path)!, artifact.mediaType, createdAt))
+          const refreshed = await readVerifiedFile(request.taskRoot, artifact, 'DELIVERY_ARTIFACT_MISMATCH')
+          const manifestEntry = files.find(entry => entry.path === artifact.path)
+          if (manifestEntry !== undefined && refreshed.byteLength !== manifestEntry.bytes) {
+            fail('DELIVERY_ARTIFACT_MISMATCH', `Artifact size changed: ${artifact.path}`)
+          }
+          await writeFile(destination, refreshed, { flag: 'wx' })
+          const finalPath = `output/final/${version}/${relative}`
+          published.push(finalRecord(finalPath, refreshed, artifact.mediaType, createdAt))
         }
         const indexValue = {
           schemaVersion: '1.0',
-          candidateVersion: manifest.candidateVersion,
+          candidateVersion: version,
+          runId: 'runId' in manifest ? manifest.runId : request.runId,
           createdAt,
           artifacts: published,
         }
         const indexContents = Buffer.from(`${JSON.stringify(indexValue, null, 2)}\n`, 'utf8')
         await writeFile(path.join(stagingRoot, 'artifact-index.json'), indexContents, { flag: 'wx' })
         published.push(finalRecord(
-          `output/final/${manifest.candidateVersion}/artifact-index.json`,
+          `output/final/${version}/artifact-index.json`,
           indexContents,
           'application/vnd.da.artifact-index+json',
           createdAt,
         ))
+        await mkdir(workflowRoot, { recursive: true })
+        try { previousIndex = await readFile(workflowIndex) }
+        catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error }
+        const globalIndexEntry = Buffer.from(`${JSON.stringify({ schemaVersion: '1.0', runId: 'runId' in manifest ? manifest.runId : request.runId, candidateManifestSha256: digest(manifestContents), version, createdAt, artifacts: published })}\n`, 'utf8')
+        await writeFile(workflowIndexTemp, Buffer.concat([previousIndex ?? Buffer.alloc(0), globalIndexEntry]), { flag: 'wx' })
         await rename(stagingRoot, targetRoot)
+        finalPublished = true
+        await rename(workflowIndexTemp, workflowIndex)
+        indexPublished = true
       } catch (error) {
         await rm(stagingRoot, { recursive: true, force: true })
+        await rm(workflowIndexTemp, { force: true })
+        if (finalPublished) await rm(targetRoot, { recursive: true, force: true })
+        if (indexPublished) {
+          if (previousIndex === undefined) await rm(workflowIndex, { force: true })
+          else {
+            const restore = path.join(workflowRoot, `.artifact-index.${randomUUID()}.restore`)
+            await writeFile(restore, previousIndex, { flag: 'wx' })
+            await rename(restore, workflowIndex)
+          }
+        }
         throw error
       }
       return { published }

@@ -64,6 +64,7 @@ describe('operation catalog contract', () => {
       'acquisition/acquisition.crawl',
       'acquisition/acquisition.http_table',
       'delivery/delivery.package',
+      'delivery/delivery.publish',
       'econometrics/econometrics.did',
       'econometrics/econometrics.iv',
       'econometrics/econometrics.panel',
@@ -80,6 +81,7 @@ describe('operation catalog contract', () => {
       'statistics/statistics.regression',
       'statistics/statistics.survey.analyze',
       'statistics/survey.analyze',
+      'validation/validation.verify',
     ])
     expect(new Set(keys).size).toBe(keys.length)
   })

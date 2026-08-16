@@ -66,6 +66,7 @@ class DeliverySpec(ContractModel):
         default=True,
         validation_alias=AliasChoices("includeReproducibility", "include_reproducibility"),
     )
+    plan_version: int = Field(default=1, alias="planVersion", ge=1)
 
     @field_validator("title")
     @classmethod
