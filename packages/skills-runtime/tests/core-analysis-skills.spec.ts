@@ -52,4 +52,26 @@ describe('core analysis, delivery, and validation skills', () => {
     expect(diagnostics).toMatch(/自相关|异方差/u)
     expect(diagnostics).toMatch(/placebo|安慰剂/iu)
   })
+
+  test('enterprise-analysis separates KPI contracts from business interpretation', async () => {
+    const skill = await skillFile('enterprise-analysis')
+    const contract = await skillFile('enterprise-analysis', 'references/kpi-contract.md')
+
+    for (const operation of ['enterprise.kpi', 'enterprise.cohort', 'enterprise.variance']) {
+      expect(skill).toContain(operation)
+    }
+    expect(skill).toMatch(/冲突.*保留/u)
+    expect(skill).toMatch(/批准|确认/u)
+    expect(skill).toMatch(/事实.*解释.*建议/u)
+    expect(skill).toMatch(/缺失.*零/u)
+    expect(skill).toMatch(/不得.*因果|不能.*因果/u)
+    expect(contract).toMatch(/numerator/iu)
+    expect(contract).toMatch(/denominator/iu)
+    expect(contract).toMatch(/grain/iu)
+    expect(contract).toMatch(/单位|currency/iu)
+    expect(contract).toMatch(/退款|排除/u)
+    expect(contract).toMatch(/owner/iu)
+    expect(contract).toMatch(/version/iu)
+    expect(contract).toMatch(/source/iu)
+  })
 })
