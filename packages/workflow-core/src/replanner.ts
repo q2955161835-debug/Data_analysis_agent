@@ -92,9 +92,9 @@ function artifactPath(stageId: string, index: number, mediaType: string): string
 function selectOperation(descriptor: CapabilityDescriptor, reason: ReplanRequest['reason']): string {
   const sorted = [...descriptor.operations].sort()
   if (reason === 'failed-assumption') {
-    return sorted.find(operation => /diagnostic|validate|repair/iu.test(operation)) ?? sorted[0]!
+    return sorted.find(operation => /diagnostic|validate|repair|clean/iu.test(operation)) ?? sorted[0]!
   }
-  return sorted[0]!
+  return sorted.find(operation => /\.profile$/u.test(operation)) ?? sorted[0]!
 }
 
 

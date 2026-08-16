@@ -31,7 +31,7 @@ describe('TypeScript and Python worker contract', () => {
         stageId: 'S001-quality',
         runId: 'run-001',
         capability: 'quality',
-        operation: 'quality.profile',
+        operation: 'quality.unknown',
         inputs: [],
         parameters: { apiKey: secret },
         outputDir: 'work/stages/S001-quality/runs/run-001',

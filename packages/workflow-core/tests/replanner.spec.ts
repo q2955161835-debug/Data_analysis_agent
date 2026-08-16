@@ -133,14 +133,14 @@ describe('revisePlan', () => {
         evidence: [workerEvidence],
       },
       registry(
-        capability('quality', ['da/raw'], ['da/clean'], ['quality.profile', 'quality.repair']),
+        capability('quality', ['da/raw'], ['da/clean'], ['quality.profile', 'quality.clean']),
         capability('statistics', ['da/clean'], ['da/statistics']),
       ),
     )
 
     expect(revised.stages).toHaveLength(3)
     expect(revised.stages[1]).toMatchObject({
-      id: 'S002-quality', operation: 'quality.repair', dependsOn: ['S001-acquisition'],
+      id: 'S002-quality', operation: 'quality.clean', dependsOn: ['S001-acquisition'],
     })
     expect(revised.stages[2]?.dependsOn).toEqual(['S002-quality'])
     expect(revised.stages[1]?.inputs).toEqual([{

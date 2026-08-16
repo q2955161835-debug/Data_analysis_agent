@@ -5,6 +5,7 @@ import path from 'node:path'
 import { describe, expect, test } from 'vitest'
 
 import { createOperationCatalog } from '../../packages/profile-data-analysis/src/operation-catalog.js'
+import { operationDefaultRisks } from '../../packages/policies/src/operation-risk.js'
 
 
 function resolvePython(): string {
@@ -62,8 +63,16 @@ describe('operation catalog contract', () => {
     expect(keys).toEqual([
       'acquisition/acquisition.crawl',
       'acquisition/acquisition.http_table',
+      'quality/quality.clean',
+      'quality/quality.profile',
       'statistics/survey.analyze',
     ])
     expect(new Set(keys).size).toBe(keys.length)
+  })
+
+  test('keeps policy operation risks equal to catalog defaults', () => {
+    for (const operation of createOperationCatalog()) {
+      expect(operation.defaultRisks).toEqual(operationDefaultRisks(operation.operation))
+    }
   })
 })

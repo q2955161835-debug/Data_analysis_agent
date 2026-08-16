@@ -226,5 +226,7 @@ def test_default_catalog_registers_acquisition_without_removing_survey() -> None
     assert keys == [
         "acquisition/acquisition.crawl",
         "acquisition/acquisition.http_table",
+        "quality/quality.clean",
+        "quality/quality.profile",
         "statistics/survey.analyze",
     ]

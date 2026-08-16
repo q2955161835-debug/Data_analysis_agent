@@ -17,7 +17,7 @@ def request_payload(task_root: Path) -> dict[str, object]:
         "stageId": "S001-quality",
         "runId": "run-001",
         "capability": "quality",
-        "operation": "quality.profile",
+        "operation": "quality.unknown",
         "inputs": [],
         "parameters": {"apiKey": "test-secret-must-not-appear"},
         "outputDir": "work/stages/S001-quality/runs/run-001",

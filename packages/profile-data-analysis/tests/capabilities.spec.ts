@@ -20,5 +20,9 @@ describe('Data Analysis capability catalog', () => {
     ])
     expect(new Set(capabilities.map(item => item.id)).size).toBe(9)
     expect(capabilities.every(item => item.operations.length > 0 && item.produces.length > 0)).toBe(true)
+    expect(capabilities.find(item => item.id === 'quality')?.operations).toEqual([
+      'quality.profile',
+      'quality.clean',
+    ])
   })
 })

@@ -207,7 +207,8 @@ export function compilePlan(
     return {
       id: stageIdByCapability.get(capability.id)!,
       capability: capability.id,
-      operation: [...capability.operations].sort()[0]!,
+      operation: [...capability.operations].sort().find(operation => /\.profile$/u.test(operation))
+        ?? [...capability.operations].sort()[0]!,
       dependsOn: dependencyCapabilities.map(dependency => stageIdByCapability.get(dependency)!),
       skills: [...new Set(capability.requiredSkills)].sort(),
       inputs: [...availableInputs, ...generatedInputs],

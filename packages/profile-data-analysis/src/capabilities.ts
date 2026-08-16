@@ -32,7 +32,7 @@ export function createDataAnalysisCapabilities(): CapabilityDescriptor[] {
     },
     {
       id: 'quality',
-      operations: ['quality.profile', 'quality.repair'],
+      operations: ['quality.profile', 'quality.clean'],
       requiredSkills: ['data-quality-provenance'],
       accepts: ['application/vnd.da.dataset+json'],
       produces: ['application/vnd.da.clean-dataset+json', 'application/vnd.da.quality-report+json'],

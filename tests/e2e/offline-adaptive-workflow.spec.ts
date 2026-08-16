@@ -437,7 +437,7 @@ describe('offline adaptive cross-domain workflow', () => {
       evidence: [acquisitionEvidence!],
       reason: 'failed-assumption',
     }, registry)
-    expect(revisedPlan.stages.find(stage => stage.capability === 'quality')?.operation).toBe('quality.repair')
+    expect(revisedPlan.stages.find(stage => stage.capability === 'quality')?.operation).toBe('quality.clean')
     await planStore.append(revisedPlan, 'quality threshold failure replay')
     await append('plan.revised', {
       plan: revisedPlan,

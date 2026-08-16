@@ -14,6 +14,7 @@ import {
 } from './approval.js'
 import { reviewIntegrityRequest } from './integrity.js'
 import { reviewNetworkRequest } from './network-policy.js'
+import { operationInvocationRisks } from './operation-risk.js'
 import { affectedPaths, evaluateMonotonicBoundary } from './path-policy.js'
 
 
@@ -98,6 +99,11 @@ export function classifyToolRisk(toolName: string, args: unknown): RiskClass[] {
   if (READ_ONLY_TOOLS.has(toolName)) return ['read']
   const risks = new Set<RiskClass>()
   const normalized = toolName.toLowerCase()
+  const source = record(args)
+  const operation = typeof source?.operation === 'string' ? source.operation : undefined
+  if (operation !== undefined) {
+    for (const risk of operationInvocationRisks(operation, source?.parameters)) risks.add(risk)
+  }
   if (/(?:fetch|scrap|crawl|browser|network|http)/u.test(normalized) || containsKey(args, /(?:url|uri|redirect|host)$/iu)) {
     risks.add('network')
   }

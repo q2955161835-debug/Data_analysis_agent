@@ -27,6 +27,32 @@ const OPERATIONS: readonly ProfileOperationDescriptor[] = [
     defaultRisks: ['external_code', 'network', 'read', 'write'] as RiskClass[],
   })),
   {
+    capability: 'quality',
+    operation: 'quality.clean',
+    execution: 'worker',
+    requiredSkills: ['data-quality-provenance'],
+    accepts: [
+      'application/vnd.ms-excel',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      'text/csv',
+    ],
+    produces: ['application/x-ndjson', 'text/csv'],
+    defaultRisks: ['destructive', 'read', 'write'],
+  },
+  {
+    capability: 'quality',
+    operation: 'quality.profile',
+    execution: 'worker',
+    requiredSkills: ['data-quality-provenance'],
+    accepts: [
+      'application/vnd.ms-excel',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      'text/csv',
+    ],
+    produces: ['application/vnd.da.quality-report+json'],
+    defaultRisks: ['read', 'write'],
+  },
+  {
     capability: 'statistics',
     operation: 'survey.analyze',
     execution: 'worker',

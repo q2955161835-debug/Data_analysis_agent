@@ -40,7 +40,7 @@
   "offlineReplay": [
     { "tool": "scraping_run", "operation": "acquisition.collect", "status": "ok" },
     { "tool": "worker_run", "operation": "quality.profile", "status": "error", "errorCode": "QUALITY_THRESHOLD_FAILED" },
-    { "tool": "worker_run", "operation": "quality.repair", "status": "ok" },
+    { "tool": "worker_run", "operation": "quality.clean", "status": "ok" },
     { "tool": "worker_run", "operation": "statistics.describe", "status": "ok" },
     { "tool": "worker_run", "operation": "enterprise.analyze", "status": "ok" },
     { "tool": "worker_run", "operation": "validation.verify", "status": "ok" },

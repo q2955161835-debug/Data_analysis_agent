@@ -89,7 +89,9 @@ def build_provenance(
     )
 
 
-def append_provenance(task_root: Path, record: ProvenanceRecord) -> Path:
+def append_provenance_batch(task_root: Path, records: list[ProvenanceRecord]) -> Path:
+    if not records:
+        raise ValueError("PROVENANCE_RECORDS_REQUIRED: at least one record is required")
     root = task_root.resolve(strict=True)
     directory = resolve_in_task(root, "work/provenance")
     directory.mkdir(parents=True, exist_ok=True)
@@ -107,14 +109,18 @@ def append_provenance(task_root: Path, record: ProvenanceRecord) -> Path:
     try:
         os.close(descriptor)
         descriptor = None
-        payload = json.dumps(
-            record.model_dump(mode="json"),
-            ensure_ascii=False,
-            allow_nan=False,
-            separators=(",", ":"),
+        payload = "".join(
+            json.dumps(
+                record.model_dump(mode="json"),
+                ensure_ascii=False,
+                allow_nan=False,
+                separators=(",", ":"),
+            )
+            + "\n"
+            for record in records
         )
         with ledger.open("a", encoding="utf-8", newline="\n") as stream:
-            stream.write(payload + "\n")
+            stream.write(payload)
             stream.flush()
             os.fsync(stream.fileno())
     finally:
@@ -122,3 +128,7 @@ def append_provenance(task_root: Path, record: ProvenanceRecord) -> Path:
             os.close(descriptor)
         lock.unlink(missing_ok=True)
     return ledger
+
+
+def append_provenance(task_root: Path, record: ProvenanceRecord) -> Path:
+    return append_provenance_batch(task_root, [record])
