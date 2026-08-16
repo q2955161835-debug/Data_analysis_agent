@@ -68,7 +68,7 @@ def validate_manifest_structure(manifest: dict[str, Any]) -> list[ValidationChec
         return [ValidationCheckResult(id="manifest:structure", status="failed", message="manifest requires a non-empty M3 artifacts or legacy files list")]
     entries = manifest[key]
     for entry in entries:
-        if not isinstance(entry, dict) or not isinstance(entry.get("path"), str) or not isinstance(entry.get("mediaType"), str) or not isinstance(entry.get("sha256"), str) or not _SHA256.fullmatch(entry["sha256"]) or not isinstance(entry.get("bytes"), int) or entry["bytes"] < 0:
+        if not isinstance(entry, dict) or not isinstance(entry.get("path"), str) or not isinstance(entry.get("mediaType"), str) or not isinstance(entry.get("sha256"), str) or not _SHA256.fullmatch(entry["sha256"]) or type(entry.get("bytes")) is not int or entry["bytes"] < 0:
             return [ValidationCheckResult(id="manifest:structure", status="failed", message="manifest artifact entries require path, mediaType, SHA-256, and non-negative bytes")]
     return [ValidationCheckResult(id="manifest:structure", status="passed", message=f"{key} manifest structure is valid")]
 

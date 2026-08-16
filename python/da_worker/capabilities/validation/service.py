@@ -43,7 +43,8 @@ def _manifest(request: WorkerRequest) -> tuple[Path, str, bytes, dict[str, Any]]
         raise WorkerFailure("VALIDATION_MANIFEST_INVALID", "candidate manifest is invalid JSON") from exc
     if not isinstance(parsed, dict) or parsed.get("schemaVersion") != "1.0":
         raise WorkerFailure("VALIDATION_MANIFEST_INVALID", "candidate manifest schema is invalid")
-    if isinstance(parsed.get("runId"), str) and parsed.get("runId") != request.run_id:
+    manifest_run = parsed.get("runId") if isinstance(parsed.get("runId"), str) else parsed.get("candidateVersion")
+    if manifest_run != request.run_id:
         raise WorkerFailure("VALIDATION_RUN_ID_MISMATCH", "candidate manifest does not belong to the validation run")
     return task_root, manifests[0].path, contents, parsed
 

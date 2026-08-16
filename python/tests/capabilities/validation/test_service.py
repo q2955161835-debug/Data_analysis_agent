@@ -116,3 +116,33 @@ def test_validation_never_passes_a_manifest_without_m3_or_legacy_artifact_entrie
     assert response.status == "ok"
     assert evidence["status"] == "failed"
     assert any(check["id"] == "manifest:structure" and check["status"] == "failed" for check in evidence["checks"])
+
+
+def test_validation_rejects_boolean_bytes_in_m3_and_legacy_manifest_entries(tmp_path: Path) -> None:
+    for kind, identifier, entries_key in [("m3", {"runId": "run-1"}, "artifacts"), ("legacy", {"candidateVersion": "run-1"}, "files")]:
+        candidate = tmp_path / kind / "output" / "candidate" / "run-1"
+        candidate.mkdir(parents=True)
+        manifest = {"schemaVersion": "1.0", **identifier, entries_key: [{"path": "output/candidate/run-1/report.txt", "mediaType": "text/plain", "sha256": "a" * 64, "bytes": True}]}
+        (candidate / "manifest.json").write_text(json.dumps(manifest) + "\n", encoding="utf-8")
+        request = _request(tmp_path / kind)
+
+        response = run(request)
+
+        evidence = json.loads((tmp_path / kind / "output" / "acceptance" / "validation.json").read_text(encoding="utf-8"))
+        assert response.status == "ok"
+        assert evidence["status"] == "failed"
+        assert any(check["id"] == "manifest:structure" and check["status"] == "failed" for check in evidence["checks"])
+
+
+def test_validation_rejects_legacy_manifest_bound_to_another_run(tmp_path: Path) -> None:
+    candidate = tmp_path / "output" / "candidate" / "run-1"
+    candidate.mkdir(parents=True)
+    report = candidate / "report.txt"
+    report.write_text("candidate", encoding="utf-8")
+    manifest = {"schemaVersion": "1.0", "candidateVersion": "other-run", "files": [{"path": "output/candidate/run-1/report.txt", "mediaType": "text/plain", "sha256": _hash(report.read_bytes()), "bytes": report.stat().st_size}]}
+    (candidate / "manifest.json").write_text(json.dumps(manifest) + "\n", encoding="utf-8")
+
+    response = run(_request(tmp_path))
+
+    assert response.status == "error"
+    assert response.error is not None and response.error.code == "VALIDATION_RUN_ID_MISMATCH"
