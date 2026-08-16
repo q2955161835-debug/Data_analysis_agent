@@ -16,6 +16,7 @@ export interface WorkflowApprovalState {
   decision: 'approved' | 'denied'
   actor: string
   occurredAt: string
+  requestDigest?: string
 }
 
 

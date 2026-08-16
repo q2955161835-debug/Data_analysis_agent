@@ -79,6 +79,24 @@ describe('project', () => {
     ])).toThrowError(expect.objectContaining({ code: 'WORKFLOW_STATE_TRANSITION_INVALID' }))
   })
 
+  test('projects the approval request digest and rejects a malformed digest', () => {
+    const requestDigest = 'b'.repeat(64)
+    const state = project([
+      proposed,
+      event('evt-2-digest', 'plan.approved', {
+        requestId: 'approval-plan-v1', actor: 'user', requestDigest,
+      }),
+    ])
+
+    expect(state.approvals['approval-plan-v1']?.requestDigest).toBe(requestDigest)
+    expect(() => project([
+      proposed,
+      event('evt-2-invalid-digest', 'plan.approved', {
+        requestId: 'approval-plan-v1', actor: 'user', requestDigest: 'not-a-digest',
+      }),
+    ])).toThrowError(expect.objectContaining({ code: 'EVENT_PAYLOAD_INVALID' }))
+  })
+
   test('requires an explicit retry event before restarting a failed stage', () => {
     const failed = [
       proposed,

@@ -71,12 +71,17 @@ function stagesFromPlan(plan: WorkflowPlan): Record<string, WorkflowStageState> 
 
 function approval(event: WorkflowEvent, decision: 'approved' | 'denied'): [string, WorkflowApprovalState] {
   const payload = record(event.payload)
+  const requestDigest = payload.requestDigest
+  if (requestDigest !== undefined && (typeof requestDigest !== 'string' || !/^[a-f0-9]{64}$/u.test(requestDigest))) {
+    workflowError('EVENT_PAYLOAD_INVALID', 'approval requestDigest must be a lowercase SHA-256 digest')
+  }
   return [
     requiredString(payload, 'requestId'),
     {
       decision,
       actor: requiredString(payload, 'actor'),
       occurredAt: event.occurredAt,
+      ...(requestDigest === undefined ? {} : { requestDigest: requestDigest as string }),
     },
   ]
 }
