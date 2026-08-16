@@ -44,4 +44,22 @@ describe('core foundation skills', () => {
     expect(schema).toMatch(/acceptance/u)
     expect(schema).toMatch(/assumptions/u)
   })
+
+  test('adaptive-analysis-workflow replans from evidence without rewriting history', async () => {
+    const skill = await skillFile('adaptive-analysis-workflow')
+    const rules = await skillFile('adaptive-analysis-workflow', 'references/replan-rules.md')
+
+    expect(skill).toMatch(/证据驱动/u)
+    expect(skill).toContain('plan.revised')
+    expect(skill).toMatch(/planVersion.*\+\s*1/u)
+    expect(skill).toMatch(/不得删除|禁止删除/u)
+    expect(skill).toMatch(/历史阶段|历史输出/u)
+    expect(skill).toMatch(/重新审批|再次审批/u)
+    expect(skill).toMatch(/blocked/u)
+    expect(rules).toMatch(/completed/u)
+    expect(rules).toMatch(/dependsOn/u)
+    expect(rules).toMatch(/risks/u)
+    expect(rules).toMatch(/retry|重试/u)
+    expect(rules).toMatch(/同一时间.*(?:一个|1).*(?:write|destructive)/iu)
+  })
 })
