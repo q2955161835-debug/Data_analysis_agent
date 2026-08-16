@@ -138,7 +138,7 @@ export async function probeDeepSeekConnection(opts: DeepSeekProbeOptions): Promi
       signal,
     })) {
       if (chunk.type !== 'finish') continue
-      if (chunk.reason.kind !== 'stop') return { ok: false }
+      if (chunk.reason.kind !== 'stop' && chunk.reason.kind !== 'max-tokens') return { ok: false }
       return { ok: true, model, latencyMs: Math.round(performance.now() - startedAt) }
     }
   } catch {

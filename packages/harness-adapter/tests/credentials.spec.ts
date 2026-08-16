@@ -98,6 +98,33 @@ describe('DeepSeek credential boundary', () => {
     }
   })
 
+  test('treats the enforced token cap as a successful live connection', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response([
+      'data: {"choices":[{"delta":{"content":"bounded"},"finish_reason":null}]}',
+      '',
+      'data: {"choices":[{"delta":{},"finish_reason":"length"}]}',
+      '',
+      'data: [DONE]',
+      '',
+      '',
+    ].join('\n'), { headers: { 'content-type': 'text/event-stream' } })))
+    try {
+      await expect(probeDeepSeekConnection({
+        timeoutMs: 30_000,
+        maxTokens: 8,
+        ctx: {
+          credentials: {
+            async resolve() {
+              return { value: sentinel, source: 'test' }
+            },
+          },
+        },
+      })).resolves.toMatchObject({ ok: true, model: 'deepseek-v4-flash' })
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   test('collapses provider errors without logging or serializing their secret-bearing message', async () => {
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined)
     const consoleLog = vi.spyOn(console, 'log').mockImplementation(() => undefined)
