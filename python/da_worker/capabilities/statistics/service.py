@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-import hashlib
 import json
 import math
 import os
@@ -16,6 +15,7 @@ from pydantic import BaseModel, ValidationError
 from ...contracts import ArtifactRecord, WorkerIssue, WorkerRequest, WorkerResponse
 from ...errors import WorkerFailure
 from ...io.tabular import TabularInputError, load_dataframe
+from ...security.hashing import sha256_file
 from ...security.paths import resolve_in_task
 from ..delivery.docx_report import build_survey_report
 from ..tabular_json import run_tabular_json_operation
@@ -70,18 +70,10 @@ def _warning(code: str, message: str) -> WorkerIssue:
     return WorkerIssue(code=code, message=message, retryable=False)
 
 
-def _sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
 def _artifact(task_root: Path, path: Path, media_type: str, created_at: str) -> ArtifactRecord:
     return ArtifactRecord(
         path=path.relative_to(task_root).as_posix(),
-        sha256=_sha256(path),
+        sha256=sha256_file(path),
         mediaType=media_type,
         bytes=path.stat().st_size,
         createdAt=created_at,

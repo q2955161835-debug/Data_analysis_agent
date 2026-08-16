@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-import hashlib
 import os
 from pathlib import Path
 import shutil
@@ -11,17 +10,14 @@ from uuid import uuid4
 from ..contracts import ArtifactRecord, WorkerRequest
 from ..errors import WorkerFailure
 from ..provenance import append_provenance_batch, build_provenance
+from ..security.hashing import sha256_file
 from ..security.paths import resolve_in_task
 
 
 def artifact_record(task_root: Path, path: Path, media_type: str, created_at: str | None = None) -> ArtifactRecord:
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(chunk)
     return ArtifactRecord(
         path=path.relative_to(task_root).as_posix(),
-        sha256=digest.hexdigest(),
+        sha256=sha256_file(path),
         mediaType=media_type,
         bytes=path.stat().st_size,
         createdAt=created_at or datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),

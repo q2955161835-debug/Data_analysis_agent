@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-import hashlib
 import json
 from pathlib import Path
 from typing import Any
@@ -12,6 +11,7 @@ from pypdf import PdfReader
 
 from ...contracts import WorkerIssue, WorkerRequest, WorkerResponse
 from ...errors import WorkerFailure
+from ...security.hashing import sha256_bytes
 from ..artifact_bundle import artifact_record, publish_directory
 from .contracts import ValidationCheckResult, ValidationParameters, ValidationResult
 from .files import validate_candidate_files, validate_manifest_structure
@@ -20,10 +20,6 @@ from .privacy import validate_privacy
 
 
 VALIDATOR_VERSION = "0.1.0"
-
-
-def _sha256(value: bytes) -> str:
-    return hashlib.sha256(value).hexdigest()
 
 
 def _manifest(request: WorkerRequest) -> tuple[Path, str, bytes, dict[str, Any]]:
@@ -35,7 +31,7 @@ def _manifest(request: WorkerRequest) -> tuple[Path, str, bytes, dict[str, Any]]
     if task_root not in path.parents or not path.is_file():
         raise WorkerFailure("VALIDATION_MANIFEST_REQUIRED", "candidate manifest is missing")
     contents = path.read_bytes()
-    if manifests[0].sha256 is not None and _sha256(contents) != manifests[0].sha256:
+    if manifests[0].sha256 is not None and sha256_bytes(contents) != manifests[0].sha256:
         raise WorkerFailure("VALIDATION_MANIFEST_STALE", "candidate manifest differs from declared input")
     try:
         parsed = json.loads(contents)
@@ -114,7 +110,7 @@ def validate_delivery(request: WorkerRequest) -> WorkerResponse:
     privacy_text[manifest_path] = manifest_contents.decode("utf-8", errors="replace")
     checks.extend(validate_privacy(privacy_text))
     result = ValidationResult(
-        status=_status(checks), checks=checks, candidateManifestSha256=_sha256(manifest_contents),
+        status=_status(checks), checks=checks, candidateManifestSha256=sha256_bytes(manifest_contents),
         planVersion=parameters.plan_version, validatorVersion=VALIDATOR_VERSION,
         validatedAt=datetime.now(timezone.utc),
     )

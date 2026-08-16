@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -15,6 +14,7 @@ from pydantic import ValidationError
 from ...contracts import ArtifactRecord, WorkerIssue, WorkerRequest, WorkerResponse
 from ...errors import WorkerFailure
 from ...provenance import append_provenance, build_provenance
+from ...security.hashing import sha256_bytes, sha256_file
 from ...security.paths import resolve_in_task
 from .browser_extract import BrowserNavigator, load_browser_html
 from .checkpoint import (
@@ -45,18 +45,10 @@ def _assert_approved_origin(url: str, approved: set[tuple[str, str, int]]) -> No
         raise AcquisitionError("ACQUISITION_HOST_NOT_ALLOWED", "pagination left the approved URL origins")
 
 
-def _sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
 def _artifact(task_root: Path, path: Path, media_type: str, created_at: str) -> ArtifactRecord:
     return ArtifactRecord(
         path=path.relative_to(task_root).as_posix(),
-        sha256=_sha256(path),
+        sha256=sha256_file(path),
         mediaType=media_type,
         bytes=path.stat().st_size,
         createdAt=created_at,
@@ -74,7 +66,7 @@ def _write_snapshot(
     relative = f"work/acquisition/snapshots/{run_storage_id(run_id)}/{index:03d}-{page.sha256}.html"
     path = resolve_in_task(task_root, relative)
     if path.exists():
-        if _sha256(path) != page.sha256:
+        if sha256_file(path) != page.sha256:
             raise AcquisitionError("ACQUISITION_SNAPSHOT_CONFLICT", "snapshot path already contains different content")
         return path
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -85,7 +77,7 @@ def _write_snapshot(
         temporary.unlink()
     except FileExistsError:
         temporary.unlink(missing_ok=True)
-        if not path.exists() or _sha256(path) != page.sha256:
+        if not path.exists() or sha256_file(path) != page.sha256:
             raise AcquisitionError("ACQUISITION_SNAPSHOT_CONFLICT", "snapshot was concurrently changed")
     except Exception:
         temporary.unlink(missing_ok=True)
@@ -199,7 +191,7 @@ def crawl(
                 status_code=200,
                 headers={"content-type": "text/html; charset=utf-8"},
                 content=content,
-                sha256=hashlib.sha256(content).hexdigest(),
+                sha256=sha256_bytes(content),
                 retries=0,
             )
         detect_block_page(html)

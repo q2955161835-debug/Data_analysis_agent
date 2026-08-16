@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from datetime import datetime
-import hashlib
 import json
 import os
 from pathlib import Path, PurePosixPath, PureWindowsPath
@@ -9,6 +8,7 @@ import time
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from .security.hashing import sha256_file
 from .security.paths import resolve_in_task
 
 
@@ -49,14 +49,6 @@ class ProvenanceRecord(BaseModel):
         return value
 
 
-def _sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
 def _safe_file(path: Path, task_root: Path) -> tuple[Path, str]:
     root = task_root.resolve(strict=True)
     candidate = Path(os.path.abspath(path))
@@ -83,7 +75,7 @@ def build_provenance(
         source_uri=source_uri,
         retrieved_at=retrieved_at,
         local_path=relative,
-        sha256=_sha256(safe),
+        sha256=sha256_file(safe),
         bytes=safe.stat().st_size,
         transformations=transformations,
     )

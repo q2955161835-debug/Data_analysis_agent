@@ -1,9 +1,8 @@
 from __future__ import annotations
 
-import hashlib
-
 import pandas as pd
 
+from ...security.hashing import sha256_bytes
 from .contracts import CleanAction
 from .rules import missing_mask
 
@@ -14,7 +13,7 @@ def frame_sha256(frame: pd.DataFrame) -> str:
         missing = missing_mask(canonical[column])
         canonical[column] = canonical[column].astype("string").mask(missing, "<NA>")
     payload = canonical.to_csv(index=False, lineterminator="\n").encode("utf-8")
-    return hashlib.sha256(payload).hexdigest()
+    return sha256_bytes(payload)
 
 
 def _require_fields(frame: pd.DataFrame, fields: list[str]) -> None:

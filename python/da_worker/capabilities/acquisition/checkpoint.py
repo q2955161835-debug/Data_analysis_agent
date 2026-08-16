@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -11,6 +10,7 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
+from ...security.hashing import sha256_bytes
 from ...security.paths import resolve_in_task, safe_name
 from .contracts import AcquisitionError, CrawlParams
 
@@ -25,7 +25,7 @@ def run_storage_id(run_id: str) -> str:
         return safe_name(run_id)
     except ValueError:
         readable = re.sub(r"[^A-Za-z0-9._-]+", "-", run_id).strip(".-")[:80] or "run"
-        digest = hashlib.sha256(run_id.encode("utf-8")).hexdigest()[:12]
+        digest = sha256_bytes(run_id.encode("utf-8"))[:12]
         return f"{readable}-{digest}"
 
 
@@ -65,7 +65,7 @@ def checkpoint_signature(params: CrawlParams) -> str:
         sort_keys=True,
         separators=(",", ":"),
     ).encode("utf-8")
-    return hashlib.sha256(payload).hexdigest()
+    return sha256_bytes(payload)
 
 
 def _path(task_root: Path, run_id: str) -> Path:

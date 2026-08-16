@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-import hashlib
 import json
 import math
 import os
@@ -17,6 +16,7 @@ from ..contracts import ArtifactRecord, WorkerIssue, WorkerRequest, WorkerRespon
 from ..errors import WorkerFailure
 from ..io.artifacts import ArtifactIOError, read_tabular_artifact
 from ..provenance import append_provenance, build_provenance
+from ..security.hashing import sha256_file
 from ..security.paths import resolve_in_task
 
 
@@ -32,18 +32,10 @@ def json_safe(value: Any) -> Any:
     return value
 
 
-def _sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
 def _artifact(task_root: Path, path: Path, media_type: str, created_at: str) -> ArtifactRecord:
     return ArtifactRecord(
         path=path.relative_to(task_root).as_posix(),
-        sha256=_sha256(path),
+        sha256=sha256_file(path),
         mediaType=media_type,
         bytes=path.stat().st_size,
         createdAt=created_at,

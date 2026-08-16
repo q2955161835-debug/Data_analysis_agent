@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-import hashlib
 import json
 from pathlib import Path
 import re
@@ -13,6 +12,7 @@ from ...errors import WorkerFailure
 from ...io.artifacts import ArtifactIOError, read_tabular_artifact
 from ...io.tabular import MAX_SOURCE_BYTES
 from ...provenance import append_provenance, build_provenance
+from ...security.hashing import sha256_bytes, sha256_file
 from ...security.paths import resolve_in_task
 from ...security.text import xml_safe
 from ..artifact_bundle import artifact_record, publish_directory
@@ -42,19 +42,11 @@ class _LoadedSource:
     rows: int
 
 
-def _sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
 def _load_source(task_root: Path, relative_path: str, expected_sha256: str | None) -> _LoadedSource:
     path = resolve_in_task(task_root, relative_path, must_exist=True)
     if not path.is_file():
         raise WorkerFailure("DELIVERY_SOURCE_FILE_REQUIRED", "Delivery sources must be files")
-    if expected_sha256 is not None and _sha256(path) != expected_sha256:
+    if expected_sha256 is not None and sha256_file(path) != expected_sha256:
         raise WorkerFailure(
             "DELIVERY_INPUT_HASH_MISMATCH",
             "A delivery source does not match its declared SHA-256",
@@ -159,7 +151,7 @@ def _manifest_entry(output_dir: str, path: Path, sources: list[str]) -> dict[str
     return {
         "path": f"{output_dir}/{path.name}",
         "mediaType": _MEDIA_TYPES[path.suffix.lower()],
-        "sha256": _sha256(path),
+        "sha256": sha256_file(path),
         "bytes": path.stat().st_size,
         "sourceArtifacts": sorted(set(sources)),
         "generatorVersion": GENERATOR_VERSION,
@@ -174,7 +166,7 @@ def _claim_map(
 ) -> list[dict[str, object]]:
     claims: list[dict[str, object]] = []
     for source_path, source in sorted(loaded.items()):
-        source_hash = _sha256(resolve_in_task(task_root, source_path, must_exist=True))
+        source_hash = sha256_file(resolve_in_task(task_root, source_path, must_exist=True))
         if source.payload is not None:
             for field, value in sorted(source.payload.items()):
                 if field in {"rows", "units"} or not isinstance(value, (str, int, float, bool)):
@@ -253,9 +245,9 @@ def build_delivery(request: WorkerRequest, spec: DeliverySpec) -> WorkerResponse
 
     spec_payload = spec.model_dump(by_alias=True, mode="json")
     spec_payload["formats"] = sorted(spec.formats)
-    spec_hash = hashlib.sha256(
+    spec_hash = sha256_bytes(
         json.dumps(spec_payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    ).hexdigest()
+    )
 
     def write(staging: Path) -> None:
         chart_paths: dict[int, tuple[Path, str]] = {}

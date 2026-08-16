@@ -3,7 +3,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
-import hashlib
 import ipaddress
 import socket
 import time
@@ -15,6 +14,7 @@ from urllib.robotparser import RobotFileParser
 import httpcore
 import httpx
 
+from ...security.hashing import sha256_bytes
 from .contracts import AcquisitionError
 
 
@@ -264,7 +264,7 @@ class HttpFetcher:
                         status_code=response.status_code,
                         headers={key.lower(): value for key, value in response.headers.items()},
                         content=content,
-                        sha256=hashlib.sha256(content).hexdigest(),
+                        sha256=sha256_bytes(content),
                         retries=retries,
                     )
             except httpx.TimeoutException as exc:

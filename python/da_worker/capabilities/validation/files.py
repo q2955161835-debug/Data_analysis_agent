@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import hashlib
 from pathlib import Path
 import re
 from typing import Any
@@ -10,15 +9,11 @@ from openpyxl import load_workbook
 from PIL import Image
 from pypdf import PdfReader
 
+from ...security.hashing import sha256_file
 from .contracts import ValidationCheckResult
 
 
 _SHA256 = re.compile(r"^[a-f0-9]{64}$")
-
-
-def _sha256(path: Path) -> str:
-    digest = hashlib.sha256(path.read_bytes()).hexdigest()
-    return digest
 
 
 def _path(task_root: Path, relative: str) -> Path:
@@ -82,7 +77,7 @@ def validate_candidate_files(task_root: Path, manifest: dict[str, Any], required
             file = _path(task_root, relative)
             if not file.is_file() or file.is_symlink():
                 raise ValueError("candidate artifact is missing or not a regular file")
-            if _sha256(file) != entry.get("sha256") or file.stat().st_size != entry.get("bytes"):
+            if sha256_file(file) != entry.get("sha256") or file.stat().st_size != entry.get("bytes"):
                 checks.append(ValidationCheckResult(id=f"manifest:{relative}", status="failed", message="candidate bytes or SHA-256 differ from manifest", evidencePaths=[relative]))
                 continue
             checks.append(ValidationCheckResult(id=f"manifest:{relative}", status="passed", message="candidate bytes and SHA-256 match manifest", evidencePaths=[relative]))

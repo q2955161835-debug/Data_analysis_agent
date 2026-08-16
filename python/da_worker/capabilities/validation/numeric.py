@@ -1,21 +1,13 @@
 from __future__ import annotations
 
-import hashlib
 import json
 from pathlib import Path
 from typing import Any
 
 import pandas as pd
 
+from ...security.hashing import sha256_file
 from .contracts import ValidationCheckResult
-
-
-def _sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 def _resolve(task_root: Path, relative: str) -> Path:
@@ -64,7 +56,7 @@ def validate_numeric_claims(task_root: Path, claims: list[dict[str, object]]) ->
         locator = str(claim.get("locator", ""))
         source = _resolve(task_root, source_artifact)
         try:
-            if not source.is_file() or _sha256(source) != claim.get("sourceSha256"):
+            if not source.is_file() or sha256_file(source) != claim.get("sourceSha256"):
                 raise ValueError("source artifact is missing or changed")
             actual = _recompute(source, locator)
             expected = claim.get("value")

@@ -243,4 +243,5 @@ def test_default_catalog_registers_acquisition_statistics_and_econometrics() -> 
         "statistics/statistics.regression",
         "statistics/statistics.survey.analyze",
         "statistics/survey.analyze",
+        "validation/validation.verify",
     ]
