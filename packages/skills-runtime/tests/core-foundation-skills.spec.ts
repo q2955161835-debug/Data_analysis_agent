@@ -25,4 +25,23 @@ describe('core foundation skills', () => {
     expect(layout).toMatch(/input.*只读|input.*不可变/u)
     expect(layout).toMatch(/备份.*不能替代.*Git/u)
   })
+
+  test('requirement-plan makes ambiguity and approval explicit before execution', async () => {
+    const skill = await skillFile('requirement-plan')
+    const schema = await skillFile('requirement-plan', 'references/requirement-schema.md')
+
+    expect(skill).toContain('RequirementSpec')
+    expect(skill).toMatch(/最小澄清|阻塞澄清/u)
+    expect(skill).toMatch(/行业|地区|时间范围|受众/u)
+    expect(skill).toMatch(/不得联网|禁止联网/u)
+    expect(skill).toMatch(/不得写入|禁止写入/u)
+    expect(skill).toContain('plan.approved')
+    expect(skill).toMatch(/输入|输出|约束|验收/u)
+    expect(schema).toMatch(/objective/u)
+    expect(schema).toMatch(/inputs/u)
+    expect(schema).toMatch(/outputs/u)
+    expect(schema).toMatch(/constraints/u)
+    expect(schema).toMatch(/acceptance/u)
+    expect(schema).toMatch(/assumptions/u)
+  })
 })
