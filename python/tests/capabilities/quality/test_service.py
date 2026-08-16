@@ -125,7 +125,7 @@ def test_clean_service_rolls_back_owned_outputs_when_provenance_fails(tmp_path: 
     def fail_provenance(*_args: object, **_kwargs: object) -> None:
         raise OSError("ledger unavailable")
 
-    monkeypatch.setattr("da_worker.capabilities.quality.service.append_provenance_batch", fail_provenance)
+    monkeypatch.setattr("da_worker.capabilities.artifact_bundle.append_provenance_batch", fail_provenance)
 
     with pytest.raises(OSError, match="ledger unavailable"):
         run_clean(request)

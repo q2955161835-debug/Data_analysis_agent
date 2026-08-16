@@ -2,7 +2,30 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
+
+
+class SurveyParameters(BaseModel):
+    model_config = ConfigDict(populate_by_name=True, extra="forbid")
+
+    title: str = "问卷分析报告"
+    likert_items: list[str] = Field(default_factory=list, validation_alias=AliasChoices("likertItems", "likert_items"))
+    dependent_variable: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("dependentVariable", "dependent_variable", "dv"),
+    )
+    independent_variables: list[str] = Field(
+        default_factory=list,
+        validation_alias=AliasChoices("independentVariables", "independent_variables", "ivs"),
+    )
+    group_columns: list[str] = Field(
+        default_factory=list,
+        validation_alias=AliasChoices("groupColumns", "group_columns", "group_cols"),
+    )
+    correlation_columns: list[str] | None = Field(
+        default=None,
+        validation_alias=AliasChoices("correlationColumns", "correlation_columns"),
+    )
 
 
 class GroupCompareParams(BaseModel):

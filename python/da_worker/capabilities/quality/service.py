@@ -1,43 +1,19 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-import hashlib
 import json
-import os
 from pathlib import Path
-import shutil
-from typing import Callable
-from uuid import uuid4
 
 import pandas as pd
 from pydantic import BaseModel, ValidationError
 
-from ...contracts import ArtifactRecord, WorkerIssue, WorkerRequest, WorkerResponse
+from ...contracts import WorkerIssue, WorkerRequest, WorkerResponse
 from ...errors import WorkerFailure
 from ...io.artifacts import ArtifactIOError, read_tabular_artifact
-from ...provenance import append_provenance_batch, build_provenance
-from ...security.paths import resolve_in_task
+from ..artifact_bundle import artifact_record, publish_directory
 from .clean import apply_cleaning, frame_sha256
 from .contracts import QualityCleanParameters, QualityProfileParameters
 from .profile import profile_quality
-
-
-def _sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
-def _artifact(task_root: Path, path: Path, media_type: str, created_at: str) -> ArtifactRecord:
-    return ArtifactRecord(
-        path=path.relative_to(task_root).as_posix(),
-        sha256=_sha256(path),
-        mediaType=media_type,
-        bytes=path.stat().st_size,
-        createdAt=created_at,
-    )
 
 
 def _parameters(model: type[BaseModel], request: WorkerRequest, code: str) -> BaseModel:
@@ -59,65 +35,6 @@ def _input_frame(request: WorkerRequest, *, sheet: str | int | None):
         return read_tabular_artifact(task_root, request.inputs[0].path, sheet=sheet)
     except ArtifactIOError as exc:
         raise WorkerFailure(exc.code, "Quality input could not be loaded") from exc
-
-
-def _output_directory(request: WorkerRequest) -> tuple[Path, Path]:
-    task_root = Path(request.task_root).resolve(strict=True)
-    normalized = request.output_dir.replace("\\", "/")
-    if not normalized.startswith("work/stages/"):
-        raise WorkerFailure("QUALITY_OUTPUT_DIR_INVALID", "Quality outputs must stay under work/stages")
-    return task_root, resolve_in_task(task_root, normalized)
-
-
-def _publish_directory(
-    request: WorkerRequest,
-    write: Callable[[Path], None],
-    provenance: dict[str, list[str]],
-) -> dict[str, Path]:
-    task_root, output = _output_directory(request)
-    if output.exists():
-        raise WorkerFailure("WORKER_OUTPUT_EXISTS", "The requested run output already exists")
-    output.parent.mkdir(parents=True, exist_ok=True)
-    staging = output.with_name(f".{output.name}.{uuid4().hex}.staging")
-    staging.mkdir()
-    published_identity: tuple[int, int] | None = None
-    try:
-        write(staging)
-        actual = sum(path.stat().st_size for path in staging.iterdir() if path.is_file())
-        if actual > request.limits.max_output_bytes:
-            raise WorkerFailure(
-                "WORKER_OUTPUT_LIMIT_EXCEEDED",
-                "The worker operation exceeded its output size limit",
-                details={"maxOutputBytes": request.limits.max_output_bytes, "actualOutputBytes": actual},
-            )
-        os.rename(staging, output)
-        output_metadata = output.stat()
-        published_identity = output_metadata.st_dev, output_metadata.st_ino
-        paths = {name: output / name for name in provenance}
-        append_provenance_batch(
-            task_root,
-            [
-                build_provenance(
-                    paths[name],
-                    task_root=task_root,
-                    source_uri=None,
-                    transformations=transformations,
-                )
-                for name, transformations in provenance.items()
-            ],
-        )
-        return paths
-    except Exception:
-        if staging.exists():
-            shutil.rmtree(staging)
-        if published_identity is not None:
-            try:
-                metadata = output.stat()
-                if (metadata.st_dev, metadata.st_ino) == published_identity:
-                    shutil.rmtree(output)
-            except FileNotFoundError:
-                pass
-        raise
 
 
 def reconcile_cleaning_artifacts(
@@ -168,10 +85,11 @@ def run_profile(request: WorkerRequest) -> WorkerResponse:
             encoding="utf-8",
         )
 
-    paths = _publish_directory(
+    paths = publish_directory(
         request,
         write,
         {"quality-report.json": ["quality:profile", "quality:rules"]},
+        error_prefix="QUALITY",
     )
     violations = sum(int(item["violations"]["count"]) for item in report["rules"])  # type: ignore[index]
     warnings = []
@@ -190,7 +108,7 @@ def run_profile(request: WorkerRequest) -> WorkerResponse:
         schemaVersion="1.0",
         status="ok",
         artifacts=[
-            _artifact(
+            artifact_record(
                 task_root,
                 paths["quality-report.json"],
                 "application/vnd.da.quality-report+json",
@@ -240,13 +158,14 @@ def run_clean(request: WorkerRequest) -> WorkerResponse:
             logs,
         )
 
-    paths = _publish_directory(
+    paths = publish_directory(
         request,
         write,
         {
             "cleaned.csv": ["quality:clean", "serialize:csv:utf-8-sig"],
             "cleaning-log.jsonl": ["quality:audit-log"],
         },
+        error_prefix="QUALITY",
     )
     task_root = Path(request.task_root).resolve(strict=True)
     created_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
@@ -254,8 +173,8 @@ def run_clean(request: WorkerRequest) -> WorkerResponse:
         schemaVersion="1.0",
         status="ok",
         artifacts=[
-            _artifact(task_root, paths["cleaned.csv"], "text/csv", created_at),
-            _artifact(task_root, paths["cleaning-log.jsonl"], "application/x-ndjson", created_at),
+            artifact_record(task_root, paths["cleaned.csv"], "text/csv", created_at),
+            artifact_record(task_root, paths["cleaning-log.jsonl"], "application/x-ndjson", created_at),
         ],
         warnings=[],
         metrics={"elapsedMs": 0, "rowsRead": len(artifact.frame), "rowsWritten": len(cleaned)},

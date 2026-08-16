@@ -42,7 +42,7 @@
     { "tool": "worker_run", "operation": "quality.profile", "status": "error", "errorCode": "QUALITY_THRESHOLD_FAILED" },
     { "tool": "worker_run", "operation": "quality.clean", "status": "ok" },
     { "tool": "worker_run", "operation": "statistics.descriptive", "status": "ok" },
-    { "tool": "worker_run", "operation": "enterprise.analyze", "status": "ok" },
+    { "tool": "worker_run", "operation": "enterprise.kpi", "status": "ok" },
     { "tool": "worker_run", "operation": "validation.verify", "status": "ok" },
     { "tool": "delivery_publish", "operation": "delivery.produce", "status": "ok" }
   ]

@@ -30,5 +30,10 @@ describe('Data Analysis capability catalog', () => {
       'econometrics.iv',
       'econometrics.timeseries',
     ])
+    expect(capabilities.find(item => item.id === 'enterprise')?.operations).toEqual([
+      'enterprise.kpi',
+      'enterprise.cohort',
+      'enterprise.variance',
+    ])
   })
 })

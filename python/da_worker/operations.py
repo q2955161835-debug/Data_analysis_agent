@@ -1,40 +1,35 @@
 from __future__ import annotations
 
+from importlib import import_module
+
 from .capabilities.acquisition.contracts import CrawlParams
-from .capabilities.acquisition.service import run_crawl, run_http_table
 from .capabilities.econometrics.contracts import DidParams, IvParams, PanelParams, TimeSeriesParams
-from .capabilities.econometrics.service import (
-    run_did_operation,
-    run_iv_operation,
-    run_panel_operation,
-    run_timeseries_operation,
-)
+from .capabilities.enterprise.contracts import CohortParams, KpiParams, VarianceParams
 from .capabilities.quality.contracts import QualityCleanParameters, QualityProfileParameters
-from .capabilities.quality.service import run_clean, run_profile
 from .capabilities.statistics.contracts import (
     CorrelationParams,
     DescriptiveParams,
     FactorDiagnosticsParams,
     GroupCompareParams,
     RegressionParams,
-)
-from .capabilities.statistics.service import (
     SurveyParameters,
-    run_correlation,
-    run_descriptive,
-    run_factor_diagnostics,
-    run_group_compare,
-    run_regression,
-    run_survey,
 )
 from .registry import OperationDefinition, OperationRegistry
+
+
+def _lazy_handler(module_name: str, function_name: str):
+    def handler(request):
+        module = import_module(module_name)
+        return getattr(module, function_name)(request)
+
+    return handler
 
 
 def create_default_registry() -> OperationRegistry:
     registry = OperationRegistry()
     for operation, handler in [
-        ("acquisition.crawl", run_crawl),
-        ("acquisition.http_table", run_http_table),
+        ("acquisition.crawl", _lazy_handler("da_worker.capabilities.acquisition.service", "run_crawl")),
+        ("acquisition.http_table", _lazy_handler("da_worker.capabilities.acquisition.service", "run_http_table")),
     ]:
         registry.register(
             OperationDefinition(
@@ -56,14 +51,14 @@ def create_default_registry() -> OperationRegistry:
         (
             "quality.clean",
             QualityCleanParameters,
-            run_clean,
+            _lazy_handler("da_worker.capabilities.quality.service", "run_clean"),
             ("text/csv", "application/x-ndjson"),
             ("destructive", "read", "write"),
         ),
         (
             "quality.profile",
             QualityProfileParameters,
-            run_profile,
+            _lazy_handler("da_worker.capabilities.quality.service", "run_profile"),
             ("application/vnd.da.quality-report+json",),
             ("read", "write"),
         ),
@@ -90,11 +85,11 @@ def create_default_registry() -> OperationRegistry:
         "text/csv",
     )
     for operation, parameters, handler in [
-        ("statistics.correlation", CorrelationParams, run_correlation),
-        ("statistics.descriptive", DescriptiveParams, run_descriptive),
-        ("statistics.factor_diagnostics", FactorDiagnosticsParams, run_factor_diagnostics),
-        ("statistics.group_compare", GroupCompareParams, run_group_compare),
-        ("statistics.regression", RegressionParams, run_regression),
+        ("statistics.correlation", CorrelationParams, _lazy_handler("da_worker.capabilities.statistics.service", "run_correlation")),
+        ("statistics.descriptive", DescriptiveParams, _lazy_handler("da_worker.capabilities.statistics.service", "run_descriptive")),
+        ("statistics.factor_diagnostics", FactorDiagnosticsParams, _lazy_handler("da_worker.capabilities.statistics.service", "run_factor_diagnostics")),
+        ("statistics.group_compare", GroupCompareParams, _lazy_handler("da_worker.capabilities.statistics.service", "run_group_compare")),
+        ("statistics.regression", RegressionParams, _lazy_handler("da_worker.capabilities.statistics.service", "run_regression")),
     ]:
         registry.register(
             OperationDefinition(
@@ -121,14 +116,14 @@ def create_default_registry() -> OperationRegistry:
                 ),
                 required_skills=("statistical-analysis",),
                 default_risks=("external_code", "read", "write"),
-                handler=run_survey,
+                handler=_lazy_handler("da_worker.capabilities.statistics.service", "run_survey"),
             )
         )
     for operation, parameters, handler in [
-        ("econometrics.did", DidParams, run_did_operation),
-        ("econometrics.iv", IvParams, run_iv_operation),
-        ("econometrics.panel", PanelParams, run_panel_operation),
-        ("econometrics.timeseries", TimeSeriesParams, run_timeseries_operation),
+        ("econometrics.did", DidParams, _lazy_handler("da_worker.capabilities.econometrics.service", "run_did_operation")),
+        ("econometrics.iv", IvParams, _lazy_handler("da_worker.capabilities.econometrics.service", "run_iv_operation")),
+        ("econometrics.panel", PanelParams, _lazy_handler("da_worker.capabilities.econometrics.service", "run_panel_operation")),
+        ("econometrics.timeseries", TimeSeriesParams, _lazy_handler("da_worker.capabilities.econometrics.service", "run_timeseries_operation")),
     ]:
         registry.register(
             OperationDefinition(
@@ -139,6 +134,27 @@ def create_default_registry() -> OperationRegistry:
                 output_media_types=("application/vnd.da.econometrics+json",),
                 required_skills=("econometrics-analysis",),
                 default_risks=("external_code", "read", "write"),
+                handler=handler,
+            )
+        )
+    for operation, parameters, handler in [
+        ("enterprise.cohort", CohortParams, _lazy_handler("da_worker.capabilities.enterprise.service", "run_cohort")),
+        ("enterprise.kpi", KpiParams, _lazy_handler("da_worker.capabilities.enterprise.service", "run_kpi")),
+        ("enterprise.variance", VarianceParams, _lazy_handler("da_worker.capabilities.enterprise.service", "run_variance")),
+    ]:
+        registry.register(
+            OperationDefinition(
+                capability="enterprise",
+                operation=operation,
+                parameter_model=parameters,
+                input_media_types=tabular_inputs,
+                output_media_types=(
+                    "application/vnd.da.metric-contract+json",
+                    "text/csv",
+                    "application/vnd.da.enterprise-analysis+json",
+                ),
+                required_skills=("enterprise-analysis",),
+                default_risks=("read", "write"),
                 handler=handler,
             )
         )

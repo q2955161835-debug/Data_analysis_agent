@@ -11,7 +11,7 @@ from uuid import uuid4
 
 import numpy as np
 import pandas as pd
-from pydantic import AliasChoices, BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ValidationError
 
 from ...contracts import ArtifactRecord, WorkerIssue, WorkerRequest, WorkerResponse
 from ...errors import WorkerFailure
@@ -26,32 +26,10 @@ from .contracts import (
     FactorDiagnosticsParams,
     GroupCompareParams,
     RegressionParams,
+    SurveyParameters,
 )
 from .factor import kmo_bartlett
 from .survey import correlations, cronbach_alpha, descriptives, group_test, normality, ols_regression, profile
-
-
-class SurveyParameters(BaseModel):
-    model_config = ConfigDict(populate_by_name=True, extra="forbid")
-
-    title: str = "问卷分析报告"
-    likert_items: list[str] = Field(default_factory=list, validation_alias=AliasChoices("likertItems", "likert_items"))
-    dependent_variable: str | None = Field(
-        default=None,
-        validation_alias=AliasChoices("dependentVariable", "dependent_variable", "dv"),
-    )
-    independent_variables: list[str] = Field(
-        default_factory=list,
-        validation_alias=AliasChoices("independentVariables", "independent_variables", "ivs"),
-    )
-    group_columns: list[str] = Field(
-        default_factory=list,
-        validation_alias=AliasChoices("groupColumns", "group_columns", "group_cols"),
-    )
-    correlation_columns: list[str] | None = Field(
-        default=None,
-        validation_alias=AliasChoices("correlationColumns", "correlation_columns"),
-    )
 
 
 def _unique(values: list[str]) -> list[str]:

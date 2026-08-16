@@ -119,7 +119,7 @@ describe('compilePlan', () => {
         accepts: ['application/vnd.da.clean-dataset+json'], produces: ['application/vnd.da.econometrics+json'], defaultRisks: ['read'],
       },
       {
-        id: 'enterprise', operations: ['enterprise.analyze'], requiredSkills: [],
+        id: 'enterprise', operations: ['enterprise.kpi'], requiredSkills: [],
         accepts: ['application/vnd.da.statistics+json', 'application/vnd.da.econometrics+json'],
         produces: ['application/vnd.da.enterprise-analysis+json'], defaultRisks: ['read'],
       },

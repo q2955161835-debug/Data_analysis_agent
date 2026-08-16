@@ -71,7 +71,7 @@ export function createDataAnalysisCapabilities(): CapabilityDescriptor[] {
     },
     {
       id: 'enterprise',
-      operations: ['enterprise.analyze'],
+      operations: ['enterprise.kpi', 'enterprise.cohort', 'enterprise.variance'],
       requiredSkills: ['enterprise-analysis'],
       accepts: ['application/vnd.da.statistics+json', 'application/vnd.da.econometrics+json'],
       produces: ['application/vnd.da.enterprise-analysis+json'],

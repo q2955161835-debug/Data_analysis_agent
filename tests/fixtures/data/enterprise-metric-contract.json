@@ -1,0 +1,32 @@
+{
+  "definitions": [
+    {
+      "id": "monthly_revenue",
+      "label": "Monthly revenue",
+      "numerator_field": "revenue",
+      "aggregation": "sum",
+      "dimensions": ["region"],
+      "time_field": "ordered_at",
+      "time_grain": "month",
+      "timezone": "Asia/Shanghai",
+      "unit": "CNY"
+    },
+    {
+      "id": "unique_orders",
+      "label": "Unique orders",
+      "numerator_field": "order_id",
+      "aggregation": "nunique",
+      "dimensions": [],
+      "unit": "orders"
+    },
+    {
+      "id": "revenue_per_unit",
+      "label": "Revenue per unit",
+      "numerator_field": "revenue",
+      "denominator_field": "units",
+      "aggregation": "ratio",
+      "dimensions": ["region"],
+      "unit": "CNY/unit"
+    }
+  ]
+}
