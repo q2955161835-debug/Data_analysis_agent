@@ -1,0 +1,40 @@
+---
+name: delivery-validation
+description: Use when candidate artifacts need independent numeric, structural, privacy, readability, completeness, and reproducibility verification before delivery approval.
+whenToUse: Use when a current candidate manifest exists and final publication must be gated by machine-readable validation evidence.
+metadata:
+  version: 1.0.0
+  source: project
+  license: MIT
+  requiredTools: [worker_run]
+  riskClasses: [read, write, external_code]
+---
+
+# Delivery Validation
+
+## Independent Boundary
+
+本 Skill 验证候选，不生产或修补候选。使用 `validation.verify`，从 source artifacts 独立复算关键数值；不能只复用报告生成器的“成功”状态。
+
+## Validation Contract
+
+1. 读取 candidate manifest，重算每个文件 SHA-256/bytes，并绑定整个 manifest SHA-256。
+2. 根据 claim map 回到 source artifact 和 locator，按预先定义容差独立复算关键数值。
+3. 检查表格/图表/正文跨格式一致、单位/日期/样本量/舍入正确。
+4. 对 DOCX、XLSX、PDF 做结构读取和渲染/打开检查；清点要求的图、表、附件和复现材料。
+5. 扫描凭据、个人敏感信息、隐藏工作表/批注和不应发布的路径/元数据。
+6. 用 manifest 的 operation/参数/版本做受控复现或最小复算，比较输出哈希/关键值。
+
+输出 `output/acceptance/validation.json`，media type 为 `application/vnd.da.validation+json`。记录每项 checkId、步骤、期望、实际、证据和 `pass`/`fail`；总结果只有 pass 或 fail。
+
+## Approval Boundary
+
+任一必需项失败都使总结果 fail，并禁止 delivery approval。修改候选后旧验证自动失效，必须重跑。验证通过仍需用户独立 delivery approval；本 Skill 不发布、不写 `output/final`。
+
+## Common Mistakes
+
+- 文件能打开即通过：数值、隐私、完整性和复现仍可能失败。
+- 在验证过程中修表：应返回生产阶段生成新 candidate version。
+- 只对 PDF 查敏感信息：源 XLSX 的隐藏区域和元数据也要检查。
+
+检查矩阵见 `references/validation-matrix.md`。
