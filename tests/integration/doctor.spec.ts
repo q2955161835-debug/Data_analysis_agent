@@ -29,5 +29,6 @@ describe('offline doctor', () => {
       '@deepseek-ai/dsh-user-approval': '0.1.0-rc.6',
     })
     expect(report.adapter.monotonicToolGuard).toBe(true)
+    expect(report.workspace.available).toBe(true)
   })
 })

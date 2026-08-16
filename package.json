@@ -15,7 +15,7 @@
     "test:python": "node scripts/run-python-tests.mjs",
     "doctor": "node scripts/doctor.mjs",
     "compat": "node scripts/compat-matrix.mjs",
-    "task:new": "node scripts/new-data-task.mjs"
+    "task:new": "node --import tsx scripts/new-data-task.mjs"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "4.0.1",

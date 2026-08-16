@@ -81,6 +81,10 @@ const report = {
   profile: {
     available: existsSync(path.resolve('packages', 'profile-data-analysis')),
   },
+  workspace: {
+    available: existsSync(path.resolve('packages', 'workspace')),
+    templateAvailable: existsSync(path.resolve('templates', 'workspace', 'task', 'AGENTS.md')),
+  },
   skills: { coreCount: coreSkillCount() },
   credentials: { deepseek: { configured: credentialsConfigured } },
   adapter: {
