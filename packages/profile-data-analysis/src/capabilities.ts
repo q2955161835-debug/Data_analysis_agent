@@ -40,7 +40,14 @@ export function createDataAnalysisCapabilities(): CapabilityDescriptor[] {
     },
     {
       id: 'statistics',
-      operations: ['statistics.describe', 'statistics.survey'],
+      operations: [
+        'statistics.survey.analyze',
+        'statistics.descriptive',
+        'statistics.group_compare',
+        'statistics.correlation',
+        'statistics.regression',
+        'statistics.factor_diagnostics',
+      ],
       requiredSkills: ['statistical-analysis'],
       accepts: ['application/vnd.da.clean-dataset+json'],
       produces: ['application/vnd.da.statistics+json'],

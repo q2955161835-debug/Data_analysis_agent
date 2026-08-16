@@ -94,7 +94,7 @@ function selectOperation(descriptor: CapabilityDescriptor, reason: ReplanRequest
   if (reason === 'failed-assumption') {
     return sorted.find(operation => /diagnostic|validate|repair|clean/iu.test(operation)) ?? sorted[0]!
   }
-  return sorted.find(operation => /\.profile$/u.test(operation)) ?? sorted[0]!
+  return sorted.find(operation => /\.(?:profile|descriptive)$/u.test(operation)) ?? sorted[0]!
 }
 
 

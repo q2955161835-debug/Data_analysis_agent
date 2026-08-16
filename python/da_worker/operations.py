@@ -4,7 +4,22 @@ from .capabilities.acquisition.contracts import CrawlParams
 from .capabilities.acquisition.service import run_crawl, run_http_table
 from .capabilities.quality.contracts import QualityCleanParameters, QualityProfileParameters
 from .capabilities.quality.service import run_clean, run_profile
-from .capabilities.statistics.service import SurveyParameters, run_survey
+from .capabilities.statistics.contracts import (
+    CorrelationParams,
+    DescriptiveParams,
+    FactorDiagnosticsParams,
+    GroupCompareParams,
+    RegressionParams,
+)
+from .capabilities.statistics.service import (
+    SurveyParameters,
+    run_correlation,
+    run_descriptive,
+    run_factor_diagnostics,
+    run_group_compare,
+    run_regression,
+    run_survey,
+)
 from .registry import OperationDefinition, OperationRegistry
 
 
@@ -62,23 +77,44 @@ def create_default_registry() -> OperationRegistry:
                 handler=handler,
             )
         )
-    registry.register(
-        OperationDefinition(
-            capability="statistics",
-            operation="survey.analyze",
-            parameter_model=SurveyParameters,
-            input_media_types=(
-                "application/vnd.ms-excel",
-                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                "text/csv",
-            ),
-            output_media_types=(
-                "application/json",
-                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-            ),
-            required_skills=("statistical-analysis",),
-            default_risks=("external_code", "read", "write"),
-            handler=run_survey,
-        )
+    tabular_inputs = (
+        "application/vnd.ms-excel",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "text/csv",
     )
+    for operation, parameters, handler in [
+        ("statistics.correlation", CorrelationParams, run_correlation),
+        ("statistics.descriptive", DescriptiveParams, run_descriptive),
+        ("statistics.factor_diagnostics", FactorDiagnosticsParams, run_factor_diagnostics),
+        ("statistics.group_compare", GroupCompareParams, run_group_compare),
+        ("statistics.regression", RegressionParams, run_regression),
+    ]:
+        registry.register(
+            OperationDefinition(
+                capability="statistics",
+                operation=operation,
+                parameter_model=parameters,
+                input_media_types=tabular_inputs,
+                output_media_types=("application/vnd.da.statistics+json",),
+                required_skills=("statistical-analysis",),
+                default_risks=("external_code", "read", "write"),
+                handler=handler,
+            )
+        )
+    for operation in ["statistics.survey.analyze", "survey.analyze"]:
+        registry.register(
+            OperationDefinition(
+                capability="statistics",
+                operation=operation,
+                parameter_model=SurveyParameters,
+                input_media_types=tabular_inputs,
+                output_media_types=(
+                    "application/json",
+                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                ),
+                required_skills=("statistical-analysis",),
+                default_risks=("external_code", "read", "write"),
+                handler=run_survey,
+            )
+        )
     return registry

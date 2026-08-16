@@ -228,5 +228,11 @@ def test_default_catalog_registers_acquisition_without_removing_survey() -> None
         "acquisition/acquisition.http_table",
         "quality/quality.clean",
         "quality/quality.profile",
+        "statistics/statistics.correlation",
+        "statistics/statistics.descriptive",
+        "statistics/statistics.factor_diagnostics",
+        "statistics/statistics.group_compare",
+        "statistics/statistics.regression",
+        "statistics/statistics.survey.analyze",
         "statistics/survey.analyze",
     ]

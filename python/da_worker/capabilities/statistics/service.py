@@ -15,9 +15,20 @@ from pydantic import AliasChoices, BaseModel, ConfigDict, Field, ValidationError
 
 from ...contracts import ArtifactRecord, WorkerIssue, WorkerRequest, WorkerResponse
 from ...errors import WorkerFailure
+from ...io.artifacts import ArtifactIOError, read_tabular_artifact
 from ...io.tabular import TabularInputError, load_dataframe
+from ...provenance import append_provenance, build_provenance
 from ...security.paths import resolve_in_task
 from ..delivery.docx_report import build_survey_report
+from .common import correlation_analysis, descriptive_analysis, group_compare, regression_analysis
+from .contracts import (
+    CorrelationParams,
+    DescriptiveParams,
+    FactorDiagnosticsParams,
+    GroupCompareParams,
+    RegressionParams,
+)
+from .factor import kmo_bartlett
 from .survey import correlations, cronbach_alpha, descriptives, group_test, normality, ols_regression, profile
 
 
@@ -121,7 +132,8 @@ def _build_analysis(frame: pd.DataFrame, parameters: SurveyParameters) -> tuple[
         group_results = []
         for column in parameters.group_columns:
             try:
-                group_results.append({"label": column, **group_test(frame, parameters.dependent_variable, column)})
+                comparison = group_test(frame, parameters.dependent_variable, column)
+                group_results.append({"label": column, **comparison})
             except ValueError:
                 warnings.append(_warning("SURVEY_GROUP_TEST_UNAVAILABLE", f"Group comparison could not be computed for {column}"))
         if group_results:
@@ -237,4 +249,154 @@ def run_survey(request: WorkerRequest) -> WorkerResponse:
         artifacts=artifacts,
         warnings=warnings,
         metrics={"elapsedMs": 0, "rowsRead": len(frame)},
+    )
+
+
+def _json_parameters(model: type[BaseModel], request: WorkerRequest) -> BaseModel:
+    try:
+        return model.model_validate(request.parameters)
+    except ValidationError as exc:
+        raise WorkerFailure(
+            "STAT_PARAMETERS_INVALID",
+            "Statistics parameters are invalid",
+            details={"errors": exc.errors(include_url=False, include_input=False)},
+        ) from exc
+
+
+def _json_input(request: WorkerRequest) -> pd.DataFrame:
+    if len(request.inputs) != 1:
+        raise WorkerFailure("STAT_INPUT_REQUIRED", "Statistics operations require exactly one tabular input")
+    task_root = Path(request.task_root).resolve(strict=True)
+    try:
+        return read_tabular_artifact(task_root, request.inputs[0].path).frame
+    except ArtifactIOError as exc:
+        raise WorkerFailure(exc.code, "Statistics input could not be loaded") from exc
+
+
+def _publish_statistics_json(
+    request: WorkerRequest,
+    result: dict[str, object],
+    rows_read: int,
+) -> WorkerResponse:
+    task_root = Path(request.task_root).resolve(strict=True)
+    normalized_output = request.output_dir.replace("\\", "/")
+    if not normalized_output.startswith("work/stages/"):
+        raise WorkerFailure("STAT_OUTPUT_DIR_INVALID", "Statistics outputs must stay under work/stages")
+    output_directory = resolve_in_task(task_root, normalized_output)
+    output = output_directory / "statistics-result.json"
+    if output.exists():
+        raise WorkerFailure("WORKER_OUTPUT_EXISTS", "The requested run output already exists")
+    output_directory.mkdir(parents=True, exist_ok=True)
+    temporary = output_directory / f".statistics-result.{uuid4().hex}.tmp"
+    published_identity: tuple[int, int] | None = None
+    try:
+        temporary.write_text(
+            json.dumps(_json_safe(result), ensure_ascii=False, allow_nan=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        if temporary.stat().st_size > request.limits.max_output_bytes:
+            raise WorkerFailure("WORKER_OUTPUT_LIMIT_EXCEEDED", "Statistics result exceeds the output byte limit")
+        identity = temporary.stat()
+        try:
+            os.link(temporary, output)
+        except FileExistsError as exc:
+            raise WorkerFailure("WORKER_OUTPUT_EXISTS", "The requested run output already exists") from exc
+        published_identity = identity.st_dev, identity.st_ino
+        temporary.unlink()
+        append_provenance(
+            task_root,
+            build_provenance(
+                output,
+                task_root=task_root,
+                source_uri=None,
+                transformations=[f"statistics:{request.operation}"],
+            ),
+        )
+    except Exception:
+        temporary.unlink(missing_ok=True)
+        if published_identity is not None:
+            try:
+                metadata = output.stat()
+                if (metadata.st_dev, metadata.st_ino) == published_identity:
+                    output.unlink()
+            except FileNotFoundError:
+                pass
+        try:
+            output_directory.rmdir()
+        except OSError:
+            pass
+        raise
+    warnings = [
+        WorkerIssue(
+            code=str(item["code"]),
+            message=str(item["message"]),
+            retryable=bool(item.get("retryable", False)),
+        )
+        for item in result.get("warnings", [])
+        if isinstance(item, dict) and "code" in item and "message" in item
+    ]
+    created_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+    return WorkerResponse(
+        schemaVersion="1.0",
+        status="ok",
+        artifacts=[_artifact(task_root, output, "application/vnd.da.statistics+json", created_at)],
+        warnings=warnings,
+        metrics={"elapsedMs": 0, "rowsRead": rows_read},
+    )
+
+
+def _run_json_operation(
+    request: WorkerRequest,
+    model: type[BaseModel],
+    analyze,
+) -> WorkerResponse:
+    parameters = _json_parameters(model, request)
+    frame = _json_input(request)
+    try:
+        result = analyze(frame, parameters)
+    except ValueError as exc:
+        code = str(exc).split(":", 1)[0]
+        raise WorkerFailure(code, "Statistics analysis could not be completed") from exc
+    return _publish_statistics_json(request, result, len(frame))
+
+
+def run_descriptive(request: WorkerRequest) -> WorkerResponse:
+    return _run_json_operation(
+        request,
+        DescriptiveParams,
+        lambda frame, params: descriptive_analysis(frame, params.fields),
+    )
+
+
+def run_group_compare(request: WorkerRequest) -> WorkerResponse:
+    return _run_json_operation(request, GroupCompareParams, group_compare)
+
+
+def run_correlation(request: WorkerRequest) -> WorkerResponse:
+    return _run_json_operation(
+        request,
+        CorrelationParams,
+        lambda frame, params: correlation_analysis(frame, params.fields, params.method),
+    )
+
+
+def run_regression(request: WorkerRequest) -> WorkerResponse:
+    return _run_json_operation(
+        request,
+        RegressionParams,
+        lambda frame, params: regression_analysis(frame, params.dependent, params.predictors),
+    )
+
+
+def run_factor_diagnostics(request: WorkerRequest) -> WorkerResponse:
+    def analyze(frame: pd.DataFrame, params: FactorDiagnosticsParams) -> dict[str, object]:
+        missing = [field for field in params.items if field not in frame.columns]
+        if missing:
+            raise ValueError(f"STAT_COLUMN_MISSING: {', '.join(missing)}")
+        return kmo_bartlett(frame[params.items])
+
+    return _run_json_operation(
+        request,
+        FactorDiagnosticsParams,
+        analyze,
     )

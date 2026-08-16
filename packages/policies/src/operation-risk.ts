@@ -6,6 +6,12 @@ const DEFAULT_OPERATION_RISKS: Readonly<Record<string, readonly RiskClass[]>> = 
   'acquisition.http_table': ['external_code', 'network', 'read', 'write'],
   'quality.clean': ['destructive', 'read', 'write'],
   'quality.profile': ['read', 'write'],
+  'statistics.correlation': ['external_code', 'read', 'write'],
+  'statistics.descriptive': ['external_code', 'read', 'write'],
+  'statistics.factor_diagnostics': ['external_code', 'read', 'write'],
+  'statistics.group_compare': ['external_code', 'read', 'write'],
+  'statistics.regression': ['external_code', 'read', 'write'],
+  'statistics.survey.analyze': ['external_code', 'read', 'write'],
   'survey.analyze': ['external_code', 'read', 'write'],
 }
 

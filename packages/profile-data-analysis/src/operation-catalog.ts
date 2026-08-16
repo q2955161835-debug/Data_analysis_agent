@@ -54,6 +54,53 @@ const OPERATIONS: readonly ProfileOperationDescriptor[] = [
   },
   {
     capability: 'statistics',
+    operation: 'statistics.correlation',
+    execution: 'worker',
+    requiredSkills: ['statistical-analysis'],
+    accepts: [
+      'application/vnd.ms-excel',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      'text/csv',
+    ],
+    produces: ['application/vnd.da.statistics+json'],
+    defaultRisks: ['external_code', 'read', 'write'],
+  },
+  ...[
+    'statistics.descriptive',
+    'statistics.factor_diagnostics',
+    'statistics.group_compare',
+    'statistics.regression',
+  ].map(operation => ({
+    capability: 'statistics',
+    operation,
+    execution: 'worker' as const,
+    requiredSkills: ['statistical-analysis'],
+    accepts: [
+      'application/vnd.ms-excel',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      'text/csv',
+    ],
+    produces: ['application/vnd.da.statistics+json'],
+    defaultRisks: ['external_code', 'read', 'write'] as RiskClass[],
+  })),
+  {
+    capability: 'statistics',
+    operation: 'statistics.survey.analyze',
+    execution: 'worker',
+    requiredSkills: ['statistical-analysis'],
+    accepts: [
+      'application/vnd.ms-excel',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      'text/csv',
+    ],
+    produces: [
+      'application/json',
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    ],
+    defaultRisks: ['external_code', 'read', 'write'],
+  },
+  {
+    capability: 'statistics',
     operation: 'survey.analyze',
     execution: 'worker',
     requiredSkills: ['statistical-analysis'],

@@ -65,6 +65,12 @@ describe('operation catalog contract', () => {
       'acquisition/acquisition.http_table',
       'quality/quality.clean',
       'quality/quality.profile',
+      'statistics/statistics.correlation',
+      'statistics/statistics.descriptive',
+      'statistics/statistics.factor_diagnostics',
+      'statistics/statistics.group_compare',
+      'statistics/statistics.regression',
+      'statistics/statistics.survey.analyze',
       'statistics/survey.analyze',
     ])
     expect(new Set(keys).size).toBe(keys.length)
