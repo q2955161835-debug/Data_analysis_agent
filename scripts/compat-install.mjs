@@ -14,9 +14,14 @@ const PROJECT_PACKAGES = [
   ['@data-analysis-agent/tools', 'packages/tools'], ['@data-analysis-agent/profile', 'packages/profile-data-analysis'],
 ]
 export const ADAPTER_HARNESS_DEPENDENCIES = [
+  '@deepseek-ai/dsh-anonymous-user-id',
   '@deepseek-ai/dsh-credentials',
+  '@deepseek-ai/dsh-invariants',
+  '@deepseek-ai/dsh-launch-environment',
   '@deepseek-ai/dsh-llm',
   '@deepseek-ai/dsh-llm-deepseek',
+  '@deepseek-ai/dsh-settings',
+  '@deepseek-ai/dsh-timeout',
 ]
 
 function contained(root, candidate) {

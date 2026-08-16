@@ -2,6 +2,9 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 
+import { Context } from '@deepseek-ai/cordis'
+import LocalCredentialProvider from '@deepseek-ai/dsh-credentials-local'
+
 import {
   getDeepSeekCredentialStatus,
   probeDeepSeekConnection,
@@ -16,6 +19,21 @@ const requireLive = args.has('--require-live-deepseek')
 
 if (existsSync(path.resolve('.env')) && typeof process.loadEnvFile === 'function') {
   process.loadEnvFile(path.resolve('.env'))
+}
+
+
+async function openCredentialContext() {
+  const dshHome = process.env.DSH_HOME?.trim()
+  if (!requireLive || !dshHome) return { context: undefined, dispose: async () => {} }
+  const context = new Context()
+  const fiber = context.plugin(LocalCredentialProvider, { dshHome, watch: false })
+  try {
+    await fiber
+  } catch (error) {
+    await fiber.dispose()
+    throw error
+  }
+  return { context, dispose: async () => { await fiber.dispose() } }
 }
 
 function resolvePython() {
@@ -73,7 +91,17 @@ function coreSkillCount() {
 }
 
 
-const credentialStatus = await getDeepSeekCredentialStatus()
+let credentialRuntime
+let credentialServiceFailed = false
+try {
+  credentialRuntime = await openCredentialContext()
+} catch {
+  credentialServiceFailed = true
+  credentialRuntime = { context: undefined, dispose: async () => {} }
+}
+const credentialStatus = credentialServiceFailed
+  ? { provider: 'deepseek', configured: false, source: 'none' }
+  : await getDeepSeekCredentialStatus(credentialRuntime.context)
 const harnessSurfaceVersions = resolvedHarnessVersions()
 const resolvedHarnessVersion = harnessSurfaceVersions['@deepseek-ai/dsh-tools'] ?? null
 const report = {
@@ -108,27 +136,36 @@ const report = {
 }
 
 
-if (requireLive) {
-  if (!credentialStatus.configured) {
-    process.stderr.write('LIVE_DEEPSEEK_CREDENTIAL_MISSING\n')
-    process.exit(3)
+let liveFailure
+try {
+  if (requireLive) {
+    if (credentialServiceFailed) {
+      liveFailure = { code: 3, message: 'LIVE_DEEPSEEK_CREDENTIAL_SERVICE_FAILED' }
+    } else if (!credentialStatus.configured) {
+      liveFailure = { code: 3, message: 'LIVE_DEEPSEEK_CREDENTIAL_MISSING' }
+    } else {
+      const probe = await probeDeepSeekConnection({ timeoutMs: 30_000, maxTokens: 8, ctx: credentialRuntime.context })
+      report.networkChecks = 1
+      if (!probe.ok || probe.model === undefined || probe.latencyMs === undefined) {
+        liveFailure = { code: 4, message: 'LIVE_DEEPSEEK_CONNECTION_FAILED' }
+      } else {
+        report.liveDeepSeek = {
+          configured: true,
+          model: probe.model,
+          latencyMs: probe.latencyMs,
+        }
+      }
+    }
   }
-
-  const probe = await probeDeepSeekConnection({ timeoutMs: 30_000, maxTokens: 8 })
-  report.networkChecks = 1
-  if (!probe.ok || probe.model === undefined || probe.latencyMs === undefined) {
-    process.stderr.write('LIVE_DEEPSEEK_CONNECTION_FAILED\n')
-    process.exit(4)
-  }
-  report.liveDeepSeek = {
-    configured: true,
-    model: probe.model,
-    latencyMs: probe.latencyMs,
-  }
+} finally {
+  await credentialRuntime.dispose()
 }
 
 
-if (jsonOutput) {
+if (liveFailure !== undefined) {
+  process.stderr.write(`${liveFailure.message}\n`)
+  process.exitCode = liveFailure.code
+} else if (jsonOutput) {
   process.stdout.write(`${JSON.stringify(report)}\n`)
 } else {
   process.stdout.write([
@@ -139,5 +176,9 @@ if (jsonOutput) {
     `profile: ${report.profile.available}`,
     `core skills: ${report.skills.coreCount}`,
     `deepseek configured: ${report.credentials.deepseek.configured}`,
+    ...(report.liveDeepSeek === undefined ? [] : [
+      `model: ${report.liveDeepSeek.model}`,
+      `latency ms: ${report.liveDeepSeek.latencyMs}`,
+    ]),
   ].join('\n') + '\n')
 }

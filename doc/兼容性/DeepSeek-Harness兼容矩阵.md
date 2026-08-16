@@ -1,8 +1,8 @@
 # DeepSeek Harness 兼容矩阵
 
-本矩阵在每个通道中安装本项目的打包产物与精确 Harness 版本，再从通道 runtime 导入 Adapter、Profile 与 Tools；不会读取凭据或发起模型请求。
+本矩阵在每个通道中安装本项目的打包产物与精确 Harness 版本，再从通道 runtime 导入 Adapter、Profile 与 Tools；凭据/LLM/DeepSeek Adapter 及其五项运行时 peer 同样精确钉版，并使用 sentinel + 本地 SSE 验证凭据探针，不读取真实凭据或发起真实模型请求。
 
-- 解析时间：2026-08-16T14:19:20.816Z
+- 解析时间：2026-08-16T14:42:42.706Z
 - Node：v22.23.1
 - pnpm：10.23.0
 - Python：Python 3.13.14

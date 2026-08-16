@@ -48,6 +48,43 @@ const adapter = await import(pathToFileURL(resolveRuntime('@data-analysis-agent/
 const profile = await import(pathToFileURL(resolveRuntime('@data-analysis-agent/profile')).href)
 const tools = await import(pathToFileURL(resolveRuntime('@data-analysis-agent/tools')).href)
 
+const adapterDependencyNames = [
+  '@deepseek-ai/dsh-anonymous-user-id',
+  '@deepseek-ai/dsh-credentials',
+  '@deepseek-ai/dsh-invariants',
+  '@deepseek-ai/dsh-launch-environment',
+  '@deepseek-ai/dsh-llm',
+  '@deepseek-ai/dsh-llm-deepseek',
+  '@deepseek-ai/dsh-settings',
+  '@deepseek-ai/dsh-timeout',
+]
+const credentialContext = {
+  credentials: {
+    async describe() { return { configured: true } },
+    async resolve() { return { value: 'compat-probe-sentinel' } },
+  },
+}
+const originalFetch = globalThis.fetch
+let credentialProbe = false
+try {
+  globalThis.fetch = async () => new Response([
+    'data: {"choices":[{"delta":{"content":"ok"},"finish_reason":null}]}',
+    '',
+    'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}',
+    '',
+    'data: [DONE]',
+    '',
+    '',
+  ].join('\n'), { headers: { 'content-type': 'text/event-stream' } })
+  const credentialStatus = await adapter.getDeepSeekCredentialStatus(credentialContext)
+  const connection = await adapter.probeDeepSeekConnection({ timeoutMs: 1_000, maxTokens: 8, ctx: credentialContext })
+  credentialProbe = credentialStatus.configured === true
+    && credentialStatus.source === 'harness-credential-service'
+    && connection.ok === true
+} finally {
+  globalThis.fetch = originalFetch
+}
+
 const handlers = new Map()
 const catalog = []
 const guards = []
@@ -94,8 +131,9 @@ const output = {
   capabilities,
   unverifiedCapabilities: ['sessionFork', 'sandbox', 'structuredWorkflow'],
   surfaceVersions: Object.fromEntries(['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app', '@deepseek-ai/dsh-headless'].map(name => [name, installedVersion(name)])),
+  adapterDependencyVersions: Object.fromEntries(adapterDependencyNames.map(name => [name, installedVersion(name)])),
   modulePaths,
-  checks: { adapterBridge: capabilities.toolsPreExecute, profileOfflineBoot: capabilities.profileBundles && profileActivated, workerTool: workerResult.status === 'ok' },
+  checks: { adapterBridge: capabilities.toolsPreExecute, credentialProbe, profileOfflineBoot: capabilities.profileBundles && profileActivated, workerTool: workerResult.status === 'ok' },
 }
 process.stdout.write(`${JSON.stringify(output)}\n`)
 if (Object.values(output.checks).some(value => value !== true)) process.exitCode = 1

@@ -4,7 +4,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { compatibilityChildEnvironment } from './compat-environment.mjs'
-import { compatibilityChannelRoot, ensureCompatibilityChannel, installRegistryChannel, installUpstreamChannel } from './compat-install.mjs'
+import { ADAPTER_HARNESS_DEPENDENCIES, compatibilityChannelRoot, ensureCompatibilityChannel, installRegistryChannel, installUpstreamChannel } from './compat-install.mjs'
 import { HARNESS_SURFACES, readUpstreamCommit, resolveHarnessVersions } from './resolve-harness-versions.mjs'
 
 const REGISTRY_CHANNELS = ['resolved', 'previous-1', 'previous-2']
@@ -23,7 +23,7 @@ function runtimeInfo() { return { node: process.version, pnpm: runtimeVersion(pn
 function relative(projectRoot, filename) { return path.relative(projectRoot, filename).replaceAll('\\', '/') }
 function isNetworkFailure(commands) { return commands.some(item => /(?:ENOTFOUND|ETIMEDOUT|ECONNRESET|network|socket hang up)/iu.test(item.stderr)) }
 function record(value) { return typeof value === 'object' && value !== null && !Array.isArray(value) }
-const CHECK_KEYS = ['adapterBridge', 'profileOfflineBoot', 'workerTool']
+const CHECK_KEYS = ['adapterBridge', 'credentialProbe', 'profileOfflineBoot', 'workerTool']
 const CAPABILITY_KEYS = ['version', 'profileBundles', 'toolsPreExecute', 'toolsResult', 'sessionEvents', 'sessionFork', 'approvals', 'skills', 'monotonicToolGuard', 'sandbox', 'structuredWorkflow']
 const RESOLUTION_CODES = new Set(['ENOTFOUND', 'ETIMEDOUT', 'ECONNRESET', 'ECONNREFUSED', 'EAI_AGAIN', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT'])
 
@@ -50,12 +50,15 @@ export async function retryRegistryResolution(resolve, attempts = 3) {
 }
 
 export function validateProbeObservation(observed, targetVersion) {
-  if (!record(observed) || !record(observed.capabilities) || !record(observed.checks) || !record(observed.surfaceVersions) || !record(observed.modulePaths)) return { ok: false, failureCategory: 'project-probe-output-invalid' }
+  if (!record(observed) || !record(observed.capabilities) || !record(observed.checks) || !record(observed.surfaceVersions) || !record(observed.adapterDependencyVersions) || !record(observed.modulePaths)) return { ok: false, failureCategory: 'project-probe-output-invalid' }
   if (!Object.hasOwn(observed.capabilities, 'version') || typeof observed.capabilities.version !== 'string' || CAPABILITY_KEYS.some(key => key !== 'version' && (!Object.hasOwn(observed.capabilities, key) || typeof observed.capabilities[key] !== 'boolean')) || CHECK_KEYS.some(key => !Object.hasOwn(observed.checks, key) || typeof observed.checks[key] !== 'boolean')) return { ok: false, failureCategory: 'project-probe-output-invalid' }
   if (CHECK_KEYS.some(key => observed.checks[key] !== true)) return { ok: false, failureCategory: 'project-contract-failed' }
   const actualSurfaceKeys = Object.keys(observed.surfaceVersions).sort()
   const expectedSurfaceKeys = [...HARNESS_SURFACES].sort()
   if (actualSurfaceKeys.length !== expectedSurfaceKeys.length || actualSurfaceKeys.some((key, index) => key !== expectedSurfaceKeys[index]) || HARNESS_SURFACES.some(key => !Object.hasOwn(observed.surfaceVersions, key) || observed.surfaceVersions[key] !== targetVersion)) return { ok: false, failureCategory: 'target-version-mismatch' }
+  const actualAdapterKeys = Object.keys(observed.adapterDependencyVersions).sort()
+  const expectedAdapterKeys = [...ADAPTER_HARNESS_DEPENDENCIES].sort()
+  if (actualAdapterKeys.length !== expectedAdapterKeys.length || actualAdapterKeys.some((key, index) => key !== expectedAdapterKeys[index]) || ADAPTER_HARNESS_DEPENDENCIES.some(key => !Object.hasOwn(observed.adapterDependencyVersions, key) || observed.adapterDependencyVersions[key] !== targetVersion)) return { ok: false, failureCategory: 'target-version-mismatch' }
   return { ok: true }
 }
 
@@ -96,9 +99,9 @@ async function runRegistryTarget(target, projectRoot, resolvedAt, runtime) {
   try { observed = JSON.parse(probe.stdout) } catch { return writeResult({ ...resultBase(target, resolvedAt, runtime), status: 'failed', commands, failureCategory: 'project-probe-output-invalid' }, projectRoot) }
   const validation = validateProbeObservation(observed, target.version)
   if (!validation.ok) {
-    return writeResult({ ...resultBase(target, resolvedAt, runtime), status: 'failed', capabilities: record(observed.capabilities) ? observed.capabilities : {}, commands, failureCategory: validation.failureCategory, probe: { checks: observed.checks, modulePaths: observed.modulePaths, surfaceVersions: observed.surfaceVersions } }, projectRoot)
+    return writeResult({ ...resultBase(target, resolvedAt, runtime), status: 'failed', capabilities: record(observed.capabilities) ? observed.capabilities : {}, commands, failureCategory: validation.failureCategory, probe: { checks: observed.checks, modulePaths: observed.modulePaths, surfaceVersions: observed.surfaceVersions, adapterDependencyVersions: observed.adapterDependencyVersions } }, projectRoot)
   }
-  const result = { ...resultBase(target, resolvedAt, runtime), status: 'passed', capabilities: observed.capabilities, commands, probe: { checks: observed.checks, modulePaths: observed.modulePaths, surfaceVersions: observed.surfaceVersions, unverifiedCapabilities: observed.unverifiedCapabilities } }
+  const result = { ...resultBase(target, resolvedAt, runtime), status: 'passed', capabilities: observed.capabilities, commands, probe: { checks: observed.checks, modulePaths: observed.modulePaths, surfaceVersions: observed.surfaceVersions, adapterDependencyVersions: observed.adapterDependencyVersions, unverifiedCapabilities: observed.unverifiedCapabilities } }
   return writeResult(result, projectRoot)
 }
 

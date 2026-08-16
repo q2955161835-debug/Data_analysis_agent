@@ -9,6 +9,16 @@ const surfaceVersions = {
   '@deepseek-ai/dsh-web-app': targetVersion,
   '@deepseek-ai/dsh-headless': targetVersion,
 }
+const adapterDependencyVersions = Object.fromEntries([
+  '@deepseek-ai/dsh-anonymous-user-id',
+  '@deepseek-ai/dsh-credentials',
+  '@deepseek-ai/dsh-invariants',
+  '@deepseek-ai/dsh-launch-environment',
+  '@deepseek-ai/dsh-llm',
+  '@deepseek-ai/dsh-llm-deepseek',
+  '@deepseek-ai/dsh-settings',
+  '@deepseek-ai/dsh-timeout',
+].map(name => [name, targetVersion]))
 const validObservation = {
   capabilities: {
     version: targetVersion,
@@ -23,8 +33,9 @@ const validObservation = {
     sandbox: false,
     structuredWorkflow: false,
   },
-  checks: { adapterBridge: true, profileOfflineBoot: true, workerTool: true },
+  checks: { adapterBridge: true, credentialProbe: true, profileOfflineBoot: true, workerTool: true },
   surfaceVersions,
+  adapterDependencyVersions,
   modulePaths: { adapter: 'runtime/node_modules/@data-analysis-agent/harness-adapter' },
 }
 
@@ -53,6 +64,21 @@ describe('registry compatibility probe validation', () => {
 
   test('does not accept an empty surface version record as a target version match', () => {
     expect(validateProbeObservation({ ...validObservation, surfaceVersions: {} }, targetVersion)).toMatchObject({
+      ok: false,
+      failureCategory: 'target-version-mismatch',
+    })
+  })
+
+  test('requires the credential probe and exact Adapter dependency versions', () => {
+    const { credentialProbe: _removed, ...missingCredentialProbe } = validObservation.checks
+    expect(validateProbeObservation({ ...validObservation, checks: missingCredentialProbe }, targetVersion)).toMatchObject({
+      ok: false,
+      failureCategory: 'project-probe-output-invalid',
+    })
+    expect(validateProbeObservation({
+      ...validObservation,
+      adapterDependencyVersions: { ...adapterDependencyVersions, '@deepseek-ai/dsh-timeout': '0.1.0-rc.2' },
+    }, targetVersion)).toMatchObject({
       ok: false,
       failureCategory: 'target-version-mismatch',
     })

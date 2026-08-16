@@ -49,8 +49,11 @@ describe('live DeepSeek preflight', () => {
     expect(`${result.stdout}${result.stderr}`).toContain('LIVE_DEEPSEEK_CREDENTIAL_MISSING')
   })
 
-  test('reports only safe model and latency facts after one successful official-adapter request', async () => {
+  test('uses the Harness local Credential Service and reports model and latency in the default output', async () => {
     const sentinel = ['deepseek', 'preflight', 'success', 'sentinel'].join('-')
+    const credentialHome = path.resolve('try', `live-preflight-credentials-${process.pid}-${Date.now()}`)
+    mkdirSync(credentialHome, { recursive: true })
+    writeFileSync(path.join(credentialHome, '.credentials.yaml'), `DEEPSEEK_API_KEY: ${JSON.stringify(sentinel)}\n`, 'utf8')
     let calls = 0
     let requestBody = ''
     const server = createServer((request, response) => {
@@ -77,21 +80,18 @@ describe('live DeepSeek preflight', () => {
     try {
       const address = server.address()
       if (address === null || typeof address === 'string') throw new Error('test server has no TCP address')
-      const result = await runDoctor(['--require-live-deepseek', '--json'], {
+      const result = await runDoctor(['--require-live-deepseek'], {
         ...process.env,
-        DEEPSEEK_API_KEY: sentinel,
+        DEEPSEEK_API_KEY: '',
         DEEPSEEK_BASE_URL: `http://127.0.0.1:${address.port}`,
+        DSH_HOME: credentialHome,
       })
 
       expect(result.status, `${result.stderr}; calls=${calls}; requestBytes=${requestBody.length}`).toBe(0)
       expect(`${result.stdout}${result.stderr}`).not.toContain(sentinel)
-      const report = JSON.parse(result.stdout) as {
-        networkChecks: number
-        liveDeepSeek: { configured: boolean; model: string; latencyMs: number }
-      }
-      expect(report.networkChecks).toBe(1)
-      expect(report.liveDeepSeek).toMatchObject({ configured: true, model: 'deepseek-v4-flash' })
-      expect(report.liveDeepSeek.latencyMs).toBeGreaterThanOrEqual(0)
+      expect(result.stdout).toContain('deepseek configured: true')
+      expect(result.stdout).toContain('model: deepseek-v4-flash')
+      expect(result.stdout).toMatch(/latency ms: \d+/u)
       expect(calls).toBe(1)
       const body = JSON.parse(requestBody) as { max_tokens?: number; tools?: unknown; messages?: Array<{ role?: string }> }
       expect(body.max_tokens).toBe(8)
@@ -99,15 +99,22 @@ describe('live DeepSeek preflight', () => {
       expect(body.messages).toEqual(expect.arrayContaining([expect.objectContaining({ role: 'user' })]))
     } finally {
       await new Promise<void>(resolve => server.close(() => resolve()))
+      rmSync(credentialHome, { recursive: true, force: true })
     }
   })
 
   test('secret scanner reports only the matching file and safe rule name', () => {
     const sentinel = ['secret', 'scanner', 'sentinel', Date.now()].join('-')
     const fixtureRoot = path.resolve('try', 'secret-scan-test')
-    const fixture = path.join(fixtureRoot, 'synthetic.log')
+    const fixture = path.join(fixtureRoot, `${sentinel}.log`)
+    const runtimeFixture = path.join(fixtureRoot, 'runtime', 'probe.log')
+    const sourceFixture = path.join(fixtureRoot, 'source', 'probe.log')
     mkdirSync(fixtureRoot, { recursive: true })
+    mkdirSync(path.dirname(runtimeFixture), { recursive: true })
+    mkdirSync(path.dirname(sourceFixture), { recursive: true })
     writeFileSync(fixture, `unsafe=${sentinel}\n`, 'utf8')
+    writeFileSync(runtimeFixture, `unsafe=${sentinel}\n`, 'utf8')
+    writeFileSync(sourceFixture, `unsafe=${sentinel}\n`, 'utf8')
     try {
       const result = spawnSync(process.execPath, [path.resolve('scripts/assert-no-secret-leak.mjs')], {
         encoding: 'utf8',
@@ -116,7 +123,8 @@ describe('live DeepSeek preflight', () => {
       const output = `${result.stdout}${result.stderr}`
       expect(result.status).toBe(1)
       expect(output).toContain('exact-secret')
-      expect(output).toContain('try/secret-scan-test/synthetic.log')
+      expect(output).toContain('try/secret-scan-test/runtime/probe.log')
+      expect(output).toContain('try/secret-scan-test/source/probe.log')
       expect(output).not.toContain(sentinel)
     } finally {
       rmSync(fixtureRoot, { recursive: true, force: true })

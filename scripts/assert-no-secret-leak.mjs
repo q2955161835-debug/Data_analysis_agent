@@ -14,10 +14,15 @@ const skippedDirectories = new Set([
   'runtime',
   'source',
 ])
+const logSkippedDirectories = new Set(['.git', '.venv', 'dist', 'node_modules'])
 
 
 function relative(file) {
-  return path.relative(repoRoot, file).split(path.sep).join('/')
+  let result = path.relative(repoRoot, file).split(path.sep).join('/')
+  for (const secret of exactSecrets) result = result.replaceAll(secret, '[redacted]')
+  result = result.replace(/(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{20,}/gu, '[redacted]')
+  result = result.replace(/Bearer\s+[A-Za-z0-9._~-]{20,}/giu, 'Bearer [redacted]')
+  return result
 }
 
 
@@ -36,12 +41,12 @@ function collectTrackedFiles() {
 }
 
 
-function walk(root, accept, files) {
+function walk(root, accept, files, skipped = skippedDirectories) {
   if (!existsSync(root)) return
   for (const entry of readdirSync(root, { withFileTypes: true })) {
     const target = path.join(root, entry.name)
     if (entry.isDirectory()) {
-      if (!skippedDirectories.has(entry.name)) walk(target, accept, files)
+      if (!skipped.has(entry.name)) walk(target, accept, files, skipped)
       continue
     }
     if (entry.isFile() && accept(target)) files.add(target)
@@ -53,14 +58,14 @@ const files = new Set(collectTrackedFiles())
 for (const extraRoot of ['try', 'test-results']) {
   walk(path.resolve(repoRoot, extraRoot), file => textExtensions.has(path.extname(file).toLowerCase()), files)
 }
-walk(repoRoot, file => path.extname(file).toLowerCase() === '.log', files)
+walk(repoRoot, file => path.extname(file).toLowerCase() === '.log', files, logSkippedDirectories)
 
 
 const exactSecrets = [process.env.SECRET_SCAN_SENTINEL, process.env.DEEPSEEK_API_KEY]
   .map(value => value?.trim())
   .filter(value => value !== undefined && value.length >= 8)
 const patternRules = [
-  { name: 'deepseek-key-assignment', pattern: /DEEPSEEK_API_KEY\s*[:=]\s*["']?(?!(?:deepseek-)?(?:example|placeholder|sentinel|test)\b)[^\s"'`,;#]{8,}/iu },
+  { name: 'deepseek-key-assignment', pattern: /DEEPSEEK_API_KEY\s*[:=]\s*["']?(?!(?:deepseek-)?(?:example|placeholder|sentinel|test)\b|[$<])[^\s"'`,;#]{8,}/iu },
   { name: 'bearer-token', pattern: /Authorization\s*[:=]\s*["']?Bearer\s+[A-Za-z0-9._~-]{20,}/iu },
   { name: 'provider-key-prefix', pattern: /(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{20,}/u },
 ]
