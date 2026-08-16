@@ -68,6 +68,17 @@ afterEach(async () => {
 
 
 describe('core skill catalog', () => {
+  test('validates all checked-in core skills against the provenance ledger', async () => {
+    const catalog = await discoverCoreSkills({
+      root: path.resolve('skills', 'core'),
+      provenancePath: path.resolve('skills', 'core', 'provenance.json'),
+    })
+
+    expect(catalog.map(skill => skill.name)).toEqual([...CORE_SKILL_NAMES].sort())
+    expect(catalog).toHaveLength(13)
+    expect(catalog.every(skill => /^[a-f0-9]{64}$/u.test(skill.sha256))).toBe(true)
+  })
+
   test('discovers exactly 13 one-level kebab-case skills without exposing bodies', async () => {
     await createFixture()
     const nested = path.join(skillsRoot, CORE_SKILL_NAMES[0]!, 'nested-skill')
