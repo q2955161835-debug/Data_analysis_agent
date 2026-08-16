@@ -51,7 +51,7 @@ export async function retryRegistryResolution(resolve, attempts = 3) {
 
 export function validateProbeObservation(observed, targetVersion) {
   if (!record(observed) || !record(observed.capabilities) || !record(observed.checks) || !record(observed.surfaceVersions) || !record(observed.modulePaths)) return { ok: false, failureCategory: 'project-probe-output-invalid' }
-  if (typeof observed.capabilities.version !== 'string' || CAPABILITY_KEYS.some(key => key !== 'version' && typeof observed.capabilities[key] !== 'boolean') || CHECK_KEYS.some(key => typeof observed.checks[key] !== 'boolean')) return { ok: false, failureCategory: 'project-probe-output-invalid' }
+  if (!Object.hasOwn(observed.capabilities, 'version') || typeof observed.capabilities.version !== 'string' || CAPABILITY_KEYS.some(key => key !== 'version' && (!Object.hasOwn(observed.capabilities, key) || typeof observed.capabilities[key] !== 'boolean')) || CHECK_KEYS.some(key => !Object.hasOwn(observed.checks, key) || typeof observed.checks[key] !== 'boolean')) return { ok: false, failureCategory: 'project-probe-output-invalid' }
   if (CHECK_KEYS.some(key => observed.checks[key] !== true)) return { ok: false, failureCategory: 'project-contract-failed' }
   const actualSurfaceKeys = Object.keys(observed.surfaceVersions).sort()
   const expectedSurfaceKeys = [...HARNESS_SURFACES].sort()

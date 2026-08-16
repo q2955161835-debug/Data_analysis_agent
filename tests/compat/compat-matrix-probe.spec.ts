@@ -73,6 +73,19 @@ describe('registry compatibility probe validation', () => {
     })
   })
 
+  test('rejects inherited checks and capabilities instead of treating prototypes as probe evidence', () => {
+    const inheritedChecks = Object.create({ adapterBridge: true, profileOfflineBoot: true, workerTool: true })
+    expect(validateProbeObservation({ ...validObservation, checks: inheritedChecks }, targetVersion)).toEqual({
+      ok: false,
+      failureCategory: 'project-probe-output-invalid',
+    })
+    const inheritedCapabilities = Object.create(validObservation.capabilities)
+    expect(validateProbeObservation({ ...validObservation, capabilities: inheritedCapabilities }, targetVersion)).toEqual({
+      ok: false,
+      failureCategory: 'project-probe-output-invalid',
+    })
+  })
+
   test('accepts only the complete observed contract for the exact target version', () => {
     expect(validateProbeObservation(validObservation, targetVersion)).toEqual({ ok: true })
   })
