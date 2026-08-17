@@ -71,6 +71,16 @@ describe('live Headless runner safety boundary', () => {
     expect(workerCallDigest({ ...calls[0], outputDir: 'work/live/other' })).not.toBe(environment.DA_LIVE_WORKER_CALL_DIGEST_1)
   })
 
+  test('emits the Python quality parameter aliases accepted by the Worker contract', () => {
+    const [quality, statistics] = createLiveWorkerCalls({ taskId: 'live-task', taskRoot: 'D:\\trusted-task' })
+    const fields = (quality.parameters as { fields: Array<Record<string, unknown>> }).fields
+
+    expect(fields.map(field => field.logical_type)).toEqual(['identifier', 'category', 'number', 'integer'])
+    expect(fields.every(field => !Object.hasOwn(field, 'logicalType'))).toBe(true)
+    expect(quality.outputDir).toBe('work/stages/S001-quality-profile/runs/live-quality-001')
+    expect(statistics.outputDir).toBe('work/stages/S002-statistics-descriptive/runs/live-statistics-001')
+  })
+
   test('uses one total deadline and fails when no budget remains', () => {
     const deadline = createLiveDeadline(1_000, 900)
 

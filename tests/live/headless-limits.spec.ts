@@ -31,8 +31,16 @@ function expectedWorkerCall(stageId: string, runId: string, operation: string): 
     taskId: 'live-test-task', schemaVersion: '1.0', taskRoot: 'D:\\trusted-task', stageId, runId,
     capability: operation.startsWith('quality.') ? 'quality' : 'statistics', operation,
     inputs: [{ path: 'input/data.csv', mediaType: 'text/csv' }],
-    parameters: operation.startsWith('quality.') ? { rules: [{ field: 'record_id', kind: 'unique', args: {} }] } : { fields: ['revenue', 'orders'] },
-    outputDir: operation.startsWith('quality.') ? 'work/live/quality' : 'work/live/statistics',
+    parameters: operation.startsWith('quality.') ? {
+      fields: [
+        { name: 'record_id', logical_type: 'identifier', nullable: false },
+        { name: 'segment', logical_type: 'category', nullable: false },
+        { name: 'revenue', logical_type: 'number', nullable: false },
+        { name: 'orders', logical_type: 'integer', nullable: false },
+      ],
+      rules: [{ field: 'record_id', kind: 'unique', args: {} }],
+    } : { fields: ['revenue', 'orders'] },
+    outputDir: `work/stages/${stageId}/runs/${runId}`,
     limits: { timeoutSeconds: 90, maxOutputBytes: 2_000_000 },
   }
 }

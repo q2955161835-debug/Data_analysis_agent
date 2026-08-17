@@ -258,19 +258,19 @@ export function createLiveWorkerCalls({ taskId, taskRoot }) {
       capability: 'quality', operation: 'quality.profile', inputs: [input],
       parameters: {
         fields: [
-          { name: 'record_id', logicalType: 'identifier', nullable: false },
-          { name: 'segment', logicalType: 'category', nullable: false },
-          { name: 'revenue', logicalType: 'number', nullable: false },
-          { name: 'orders', logicalType: 'integer', nullable: false },
+          { name: 'record_id', logical_type: 'identifier', nullable: false },
+          { name: 'segment', logical_type: 'category', nullable: false },
+          { name: 'revenue', logical_type: 'number', nullable: false },
+          { name: 'orders', logical_type: 'integer', nullable: false },
         ],
         rules: [{ field: 'record_id', kind: 'unique', args: {} }],
       },
-      outputDir: 'work/live/quality', limits: { timeoutSeconds: WORKER_TIMEOUT_SECONDS, maxOutputBytes: WORKER_MAX_OUTPUT_BYTES },
+      outputDir: 'work/stages/S001-quality-profile/runs/live-quality-001', limits: { timeoutSeconds: WORKER_TIMEOUT_SECONDS, maxOutputBytes: WORKER_MAX_OUTPUT_BYTES },
     },
     {
       taskId, schemaVersion: '1.0', taskRoot, stageId: 'S002-statistics-descriptive', runId: 'live-statistics-001',
       capability: 'statistics', operation: 'statistics.descriptive', inputs: [input], parameters: { fields: ['revenue', 'orders'] },
-      outputDir: 'work/live/statistics', limits: { timeoutSeconds: WORKER_TIMEOUT_SECONDS, maxOutputBytes: WORKER_MAX_OUTPUT_BYTES },
+      outputDir: 'work/stages/S002-statistics-descriptive/runs/live-statistics-001', limits: { timeoutSeconds: WORKER_TIMEOUT_SECONDS, maxOutputBytes: WORKER_MAX_OUTPUT_BYTES },
     },
   ]
 }
