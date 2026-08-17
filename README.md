@@ -126,7 +126,17 @@ corepack pnpm test:live:headless
 
 可用 `--max-model-calls`、`--max-tokens` 与 `--timeout-ms` 仅下调本次 runner 的既定安全上限；runner 将次数/token 传给 test-only limits 插件，并从启动起对构建、安装、composition 和 Headless 共用同一 deadline。它只把两条完整 `worker_run` 调用的 SHA-256 传入子进程；policy approval reason 绑定同一 digest，改动任一调用参数或重放均不能获批。
 
-官方 Web 真实验收同样必须从当前终端显式设置 `DSH_HOME` 与 `DA_RUN_LIVE_WEB=1`，并传入 `--archived-project` 和 Doctor 回读的 `--model deepseek-v4-flash`。runner 仅安装本任务 identity 的临时 Profile，使用官方 base/Web/Data Analysis bundle、local tarball 和受限 Playwright；真实归档须先经文本、Office XML 与相对路径的凭据/PII 预检，只复制 `input/`、聊天和必要元数据。`--surface-smoke` 是单独的零模型 loopback/UI 诊断，绝不构成真实工作流验收；缺少需求恢复、三阶段、Skills、candidate/validation、审批/final、刷新恢复、盲评及源哈希证据时，默认命令以 `LIVE_WEB_WORKFLOW_EVIDENCE_BLOCKED` 非零退出。
+官方 Web 真实验收同样必须从当前终端显式设置 `DSH_HOME` 与 `DA_RUN_LIVE_WEB=1`，并传入 `--archived-project` 和 Doctor 回读的 `--model deepseek-v4-flash`。runner 仅安装本任务 identity 的临时 Profile，使用官方 base/Web/Data Analysis bundle、local tarball 和受限 Playwright；真实归档须先经文本、Office XML 与相对路径的凭据/PII 预检，只复制 `input/`、聊天和 `request` 文本，`task.json`/`metadata.json` 一律拒绝，既有 `work/`/`output/` 不进入 blind scope。`--surface-smoke` 是单独的零模型 loopback/UI 诊断，绝不构成真实工作流验收；缺少需求恢复、三阶段、Skills、candidate/validation、审批/final、刷新恢复、盲评及源哈希证据时，默认命令以 `LIVE_WEB_WORKFLOW_EVIDENCE_BLOCKED` 非零退出。
+
+Task5 的恢复门禁也必须从当前终端显式设置 `DSH_HOME` 与 `DA_RUN_LIVE_RECOVERY=1`：
+
+```powershell
+$env:DSH_HOME = 'D:\29551\deepseek-harness'
+$env:DA_RUN_LIVE_RECOVERY = '1'
+corepack pnpm test:live:recovery
+```
+
+该命令不是 Replay 成功替代品。当前已知 Data Analysis Profile composition blocker 存在时，它固定以 `LIVE_RECOVERY_PROFILE_COMPOSITION_BLOCKED` 非零退出；只有真实 Profile composition 修复并完成实际 Harness recovery 后，才可形成真实恢复验收证据。
 
 ## 目录结构
 
