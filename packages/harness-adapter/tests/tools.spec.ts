@@ -1,6 +1,9 @@
 import { describe, expect, test, vi } from 'vitest'
 
+import { assertObjectJsonSchema, assertSupportedJsonSchema } from '@deepseek-ai/dsh-tools'
+
 import { createHarnessBridge } from '../src/index.js'
+import { projectHarnessSchema } from '../src/tools.js'
 import { createFakeContext } from './fake-context.js'
 
 
@@ -74,6 +77,75 @@ describe('HarnessBridge tools', () => {
       properties: { ok: { type: 'boolean' } },
     })
     expect(inputSchema.properties.taskId.pattern).toBe('^[A-Za-z0-9._:-]+$')
+  })
+
+  test('projects nullable values into an RC.6-valid null union without dropping null semantics', () => {
+    const projected = projectHarnessSchema({
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        issue: {
+          type: 'object',
+          nullable: true,
+          description: 'Optional typed issue.',
+          required: ['code'],
+          properties: { code: { type: 'string', minLength: 1 } },
+        },
+        existingUnion: {
+          nullable: true,
+          description: 'A pre-existing nullable union.',
+          oneOf: [{ type: 'string' }, { type: 'null' }],
+        },
+        requiredFlag: { type: 'boolean', nullable: false },
+      },
+    })
+
+    assertObjectJsonSchema(projected)
+    assertSupportedJsonSchema(projected)
+    expect(projected).toEqual({
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        issue: {
+          description: 'Optional typed issue.',
+          oneOf: [{ type: 'object', required: ['code'], properties: { code: { type: 'string' } } }, { type: 'null' }],
+        },
+        existingUnion: {
+          description: 'A pre-existing nullable union.',
+          oneOf: [{ type: 'string' }, { type: 'null' }],
+        },
+        requiredFlag: { type: 'boolean' },
+      },
+    })
+  })
+
+  test('keeps null-only and unconstrained nullable schemas out of ambiguous oneOf wrappers', () => {
+    const projected = projectHarnessSchema({
+      type: 'object',
+      properties: {
+        nullOnly: { type: 'null', nullable: true, title: 'Already null' },
+        unconstrained: { nullable: true, description: 'Any JSON value already includes null.' },
+        enumOnly: { enum: ['queued', 'done'], nullable: true, description: 'Nullable constrained status.' },
+        enumWithNull: { enum: ['queued', null], nullable: true },
+      },
+    })
+
+    assertObjectJsonSchema(projected)
+    assertSupportedJsonSchema(projected)
+    expect(projected).toEqual({
+      type: 'object',
+      properties: {
+        nullOnly: { type: 'null', title: 'Already null' },
+        unconstrained: { description: 'Any JSON value already includes null.' },
+        enumOnly: {
+          description: 'Nullable constrained status.',
+          oneOf: [{ type: 'string', enum: ['queued', 'done'] }, { type: 'null' }],
+        },
+        enumWithNull: {
+          oneOf: [{ type: 'string', enum: ['queued'] }, { type: 'null' }],
+        },
+      },
+    })
   })
 
   test('maps a synchronous project denial onto the upstream monotonic guard', () => {

@@ -124,7 +124,7 @@ corepack pnpm test:live:headless
 
 普通离线测试不会收集 `tests/live/`，未设置 `DA_RUN_LIVE_HEADLESS=1` 的上述命令安全失败，不能作为真实验收绿灯。
 
-可用 `--max-model-calls` 与 `--max-tokens` 仅下调本次 runner 的既定安全上限；runner 将这两个受限值传给 test-only limits 插件，不能通过环境变量提高上限。
+可用 `--max-model-calls`、`--max-tokens` 与 `--timeout-ms` 仅下调本次 runner 的既定安全上限；runner 将次数/token 传给 test-only limits 插件，并从启动起对构建、安装、composition 和 Headless 共用同一 deadline。它只把两条完整 `worker_run` 调用的 SHA-256 传入子进程；policy approval reason 绑定同一 digest，改动任一调用参数或重放均不能获批。
 
 ## 目录结构
 

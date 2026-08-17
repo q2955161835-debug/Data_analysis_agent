@@ -102,4 +102,72 @@ describe('worker_run lifecycle projection', () => {
       ...lifecycle,
     ]).stages[stageId]).toMatchObject({ status: 'completed', activeRunId: runId })
   })
+
+  test('fails closed before Worker execution when stage.started cannot be appended', async () => {
+    const executeWorker = vi.fn(async () => successfulResponse)
+    const tool = createWorkerTool({
+      executeWorker,
+      taskRootFor: () => 'D:\\trusted-task',
+      appendWorkflowEvent: async () => { throw new Error('EVENT_APPEND_FAILED') },
+      now: () => occurredAt,
+    })
+
+    await expect(tool.execute(request(), new AbortController().signal)).rejects.toThrow('EVENT_APPEND_FAILED')
+    expect(executeWorker).not.toHaveBeenCalled()
+  })
+
+  test('records stage.failed and rejects when the Worker throws', async () => {
+    const lifecycle: WorkflowEvent[] = []
+    const failure = new Error('WORKER_THROWN')
+    const tool = createWorkerTool({
+      executeWorker: async () => { throw failure },
+      taskRootFor: () => 'D:\\trusted-task',
+      appendWorkflowEvent: async event => { lifecycle.push(event) },
+      now: () => occurredAt,
+    })
+
+    await expect(tool.execute(request(), new AbortController().signal)).rejects.toBe(failure)
+    expect(lifecycle.map(event => event.type)).toEqual(['stage.started', 'stage.failed'])
+  })
+
+  test.each([
+    ['blocked', 'stage.blocked'],
+    ['error', 'stage.failed'],
+  ] as const)('projects a typed %s Worker response as %s', async (status, eventType) => {
+    const lifecycle: WorkflowEvent[] = []
+    const response: WorkerResponse = {
+      ...successfulResponse,
+      status,
+      artifacts: [],
+      error: { code: `WORKER_${status.toUpperCase()}`, message: status, retryable: false },
+    }
+    const tool = createWorkerTool({
+      executeWorker: async () => response,
+      taskRootFor: () => 'D:\\trusted-task',
+      appendWorkflowEvent: async event => { lifecycle.push(event) },
+      now: () => occurredAt,
+    })
+
+    await expect(tool.execute(request(), new AbortController().signal)).resolves.toEqual(response)
+    expect(lifecycle.map(event => event.type)).toEqual(['stage.started', eventType])
+  })
+
+  test.each([
+    ['artifact.published', successfulResponse],
+    ['stage.completed', { ...successfulResponse, artifacts: [] }],
+  ] as const)('does not return a successful Worker response when %s cannot be appended', async (failureType, response) => {
+    const lifecycle: WorkflowEvent[] = []
+    const tool = createWorkerTool({
+      executeWorker: async () => response,
+      taskRootFor: () => 'D:\\trusted-task',
+      appendWorkflowEvent: async event => {
+        lifecycle.push(event)
+        if (event.type === failureType) throw new Error('EVENT_APPEND_FAILED')
+      },
+      now: () => occurredAt,
+    })
+
+    await expect(tool.execute(request(), new AbortController().signal)).rejects.toThrow('EVENT_APPEND_FAILED')
+    expect(lifecycle.at(-1)?.type).toBe(failureType)
+  })
 })

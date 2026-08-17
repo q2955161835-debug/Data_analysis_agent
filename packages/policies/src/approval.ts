@@ -51,6 +51,11 @@ function digest(value: unknown): string {
 }
 
 
+export function approvalArgsDigest(args: unknown): string {
+  return digest(args)
+}
+
+
 function fingerprintPayload(request: Omit<ApprovalRequest, 'id' | 'requestDigest'>): object {
   return {
     gate: request.gate,
@@ -70,7 +75,7 @@ export function createApprovalRequest(input: ApprovalRequestInput): ApprovalRequ
     ...input,
     risks: [...new Set(input.risks)].sort() as RiskClass[],
     affectedPaths: [...new Set(input.affectedPaths)].sort(),
-    argsDigest: digest(input.args),
+    argsDigest: approvalArgsDigest(input.args),
   }
   const requestDigest = digest(fingerprintPayload(base))
   return {

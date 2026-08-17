@@ -7,6 +7,7 @@ import type {
 import type { WorkflowState } from '@data-analysis-agent/workflow-core'
 
 import {
+  approvalArgsDigest,
   authorizeTool,
   createApprovalRequest,
   type ApprovalRequest,
@@ -140,7 +141,7 @@ function networkValues(args: unknown): { url?: string; redirects?: string[]; use
 
 function requestSummary(call: ProjectToolCall, risks: RiskClass[]): string {
   const scope = [call.stageId, call.runId].filter(Boolean).join('/')
-  return `${call.toolName}${scope === '' ? '' : ` (${scope})`}: ${risks.join(', ')}`
+  return `${call.toolName}${scope === '' ? '' : ` (${scope})`}: ${risks.join(', ')}; argsDigest=${approvalArgsDigest(call.args)}`
 }
 
 

@@ -35,6 +35,9 @@ const HARNESS_SCHEMA_KEYS = new Set([
   'type', 'oneOf', 'properties', 'required', 'additionalProperties', 'items', 'enum', 'const',
   'description', 'title', 'default', 'examples',
 ])
+const HARNESS_SCHEMA_ANNOTATION_KEYS = new Set([
+  'description', 'title', 'default', 'examples',
+])
 
 
 function record(value: unknown): Record<string, unknown> | undefined {
@@ -114,6 +117,38 @@ function cloneJsonValue(value: unknown): unknown {
 }
 
 
+function scalarSchemaType(value: unknown): string | undefined {
+  if (value === null) return 'null'
+  if (typeof value === 'string' || typeof value === 'boolean') return typeof value
+  if (typeof value === 'number' && Number.isFinite(value)) return 'number'
+  return undefined
+}
+
+
+function inferredHarnessSchemaType(schema: Record<string, unknown>): string | undefined {
+  if (typeof schema.type === 'string') return schema.type
+  if (schema.properties !== undefined || schema.required !== undefined || schema.additionalProperties !== undefined) return 'object'
+  if (schema.items !== undefined) return 'array'
+  const values = Array.isArray(schema.enum)
+    ? schema.enum
+    : Object.hasOwn(schema, 'const') ? [schema.const] : []
+  const types = new Set(values.map(scalarSchemaType).filter((value): value is string => value !== undefined))
+  return types.size === 1 ? [...types][0] : undefined
+}
+
+
+function projectNullableEnum(schema: Record<string, unknown>): boolean {
+  if (!Array.isArray(schema.enum) || !schema.enum.includes(null)) return false
+  const nonNullValues = schema.enum.filter(value => value !== null)
+  if (nonNullValues.length === 0) {
+    delete schema.enum
+    return true
+  }
+  schema.enum = nonNullValues
+  return false
+}
+
+
 function projectHarnessSchemaNode(value: unknown): unknown {
   const source = plainRecord(value)
   if (source === undefined) return cloneJsonValue(value)
@@ -135,7 +170,31 @@ function projectHarnessSchemaNode(value: unknown): unknown {
       projected[key] = cloneJsonValue(item)
     }
   }
-  return projected
+  if (source.nullable !== true) return projected
+
+  const annotations = Object.fromEntries(
+    Object.entries(projected).filter(([key]) => HARNESS_SCHEMA_ANNOTATION_KEYS.has(key)),
+  )
+  for (const key of HARNESS_SCHEMA_ANNOTATION_KEYS) delete projected[key]
+  const enumWasOnlyNull = projectNullableEnum(projected)
+  if (projected.const === null) {
+    delete projected.const
+    return { ...annotations, type: 'null' }
+  }
+  const constraints = Object.keys(projected)
+  if (constraints.length === 0) return enumWasOnlyNull ? { ...annotations, type: 'null' } : annotations
+  if (projected.type === undefined && Array.isArray(projected.oneOf) === false) {
+    const inferredType = inferredHarnessSchemaType(projected)
+    if (inferredType !== undefined) projected.type = inferredType
+  }
+  if (projected.type === 'null') return { ...annotations, ...projected }
+  const variants = Array.isArray(projected.oneOf) ? projected.oneOf : [projected]
+  if (!variants.some(variant => plainRecord(variant)?.type === 'null')) {
+    variants.push({ type: 'null' })
+  }
+  return Array.isArray(projected.oneOf)
+    ? { ...annotations, ...projected, oneOf: variants }
+    : { ...annotations, oneOf: variants }
 }
 
 

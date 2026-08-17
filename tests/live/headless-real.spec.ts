@@ -1,15 +1,23 @@
 import { describe, expect, test } from 'vitest'
 
+import { approvalArgsDigest } from '../../packages/policies/src/approval.js'
+
 import {
   assertLiveHeadlessGate,
+  assertSessionEvidence,
+  createLiveDeadline,
   createPnpmEnvironment,
   createLiveProfileManifest,
   createLiveProfilePatch,
+  createLiveWorkerCalls,
+  createWorkerDigestEnvironment,
   classifyDshFailure,
   localPackageModuleUrl,
   profileCompositionPreflightArgs,
   parseLiveHeadlessOptions,
+  remainingLiveBudget,
   stableLiveFailureCode,
+  workerCallDigest,
 } from '../../scripts/live-headless.mjs'
 
 
@@ -37,6 +45,47 @@ describe('live Headless runner safety boundary', () => {
     [['--timeout-ms', '0'], 'LIVE_HEADLESS_TIMEOUT_INVALID'],
   ])('rejects invalid live limit %j with a stable code', (argv, code) => {
     expect(() => parseLiveHeadlessOptions(argv)).toThrow(code)
+  })
+
+  test('derives the two child-visible worker digests from the exact prompted call objects', () => {
+    const calls = createLiveWorkerCalls({ taskId: 'live-task', taskRoot: 'D:\\trusted-task' })
+    const environment = createWorkerDigestEnvironment(calls)
+
+    expect(calls).toHaveLength(2)
+    expect(environment).toEqual({
+      DA_LIVE_WORKER_CALL_DIGEST_1: workerCallDigest(calls[0]),
+      DA_LIVE_WORKER_CALL_DIGEST_2: workerCallDigest(calls[1]),
+    })
+    expect(environment.DA_LIVE_WORKER_CALL_DIGEST_1).toBe(approvalArgsDigest(calls[0]))
+    expect(environment.DA_LIVE_WORKER_CALL_DIGEST_2).toBe(approvalArgsDigest(calls[1]))
+    expect(Object.values(environment).every(value => /^[a-f0-9]{64}$/u.test(value))).toBe(true)
+    expect(JSON.stringify(environment)).not.toContain('input/data.csv')
+    expect(workerCallDigest({ b: 2, a: 1 })).toBe(workerCallDigest({ a: 1, b: 2 }))
+    expect(workerCallDigest({ ...calls[0], outputDir: 'work/live/other' })).not.toBe(environment.DA_LIVE_WORKER_CALL_DIGEST_1)
+  })
+
+  test('uses one total deadline and fails when no budget remains', () => {
+    const deadline = createLiveDeadline(1_000, 900)
+
+    expect(remainingLiveBudget(deadline, 1_100, 500)).toBe(500)
+    expect(remainingLiveBudget(deadline, 1_700, 500)).toBe(200)
+    expect(() => remainingLiveBudget(deadline, 1_900, 500)).toThrow('LIVE_HEADLESS_TOTAL_TIMEOUT')
+  })
+
+  test.each([
+    ['workerCalls', 3],
+    ['toolResults', 3],
+    ['approvalsAsked', 3],
+    ['approvalsDecided', 3],
+  ] as const)('rejects extra %s session evidence', (field, value) => {
+    const exact = {
+      eventTypes: ['turn/start', 'turn/end', 'assistant/message', 'tool/call', 'tool/result', 'approval/asked', 'approval/decided'],
+      workerCalls: 2, toolResults: 2, approvalsAsked: 2, approvalsDecided: 2,
+      models: ['deepseek-official/deepseek-v4-flash'],
+    }
+
+    expect(() => assertSessionEvidence(exact)).not.toThrow()
+    expect(() => assertSessionEvidence({ ...exact, [field]: value })).toThrow('LIVE_HEADLESS_SESSION_EVIDENCE_MISSING')
   })
 
   test('builds an external-profile manifest from local tarballs without workspace references', () => {

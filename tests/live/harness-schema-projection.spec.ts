@@ -1,4 +1,5 @@
-import { assertObjectJsonSchema, assertSupportedJsonSchema } from '@deepseek-ai/dsh-tools'
+import { assertObjectJsonSchema, assertSupportedJsonSchema, validateJsonSchemaValue } from '@deepseek-ai/dsh-tools'
+import { parseWorkerResponse } from '../../packages/contracts/src/index.js'
 import { createHarnessBridge } from '../../packages/harness-adapter/src/index.js'
 import { installDataAnalysisTools } from '../../packages/tools/src/index.js'
 
@@ -27,6 +28,17 @@ describe('DeepSeek Harness schema boundary', () => {
       assertObjectJsonSchema(definition.parameters)
       assertSupportedJsonSchema((definition.output as { schema: unknown }).schema)
     }
+    const workerOutput = definitions.find(definition => definition.name === 'worker_run')!.output as { schema: any }
+    const nullableResponse = {
+      schemaVersion: '1.0', status: 'error', artifacts: [], warnings: [], error: null,
+      metrics: { elapsedMs: 0, rowsRead: null, rowsWritten: null },
+    }
+    expect(validateJsonSchemaValue(workerOutput.schema, nullableResponse)).toEqual([])
+    expect(parseWorkerResponse(nullableResponse)).toEqual(nullableResponse)
+    expect(() => parseWorkerResponse({
+      ...nullableResponse,
+      metrics: { elapsedMs: 0, rowsRead: -1, rowsWritten: null },
+    })).toThrow()
     dispose()
   })
 })

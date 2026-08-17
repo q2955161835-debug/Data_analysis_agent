@@ -56,6 +56,52 @@ function positiveInteger(value, code, maximum) {
   return parsed
 }
 
+function canonical(value) {
+  if (Array.isArray(value)) return value.map(canonical)
+  if (typeof value !== 'object' || value === null) return value
+  return Object.fromEntries(
+    Object.entries(value)
+      .sort(([left], [right]) => left.localeCompare(right))
+      .map(([key, child]) => [key, canonical(child)]),
+  )
+}
+
+
+export function workerCallDigest(args) {
+  const serialized = JSON.stringify(canonical(args))
+  if (typeof serialized !== 'string') fail('LIVE_HEADLESS_WORKER_DIGEST_INVALID')
+  return createHash('sha256').update(serialized).digest('hex')
+}
+
+
+export function createWorkerDigestEnvironment(calls) {
+  if (!Array.isArray(calls) || calls.length !== 2) fail('LIVE_HEADLESS_WORKER_DIGEST_INVALID')
+  const digests = calls.map(workerCallDigest)
+  if (new Set(digests).size !== 2) fail('LIVE_HEADLESS_WORKER_DIGEST_INVALID')
+  return {
+    DA_LIVE_WORKER_CALL_DIGEST_1: digests[0],
+    DA_LIVE_WORKER_CALL_DIGEST_2: digests[1],
+  }
+}
+
+
+export function createLiveDeadline(startedAt, timeoutMs) {
+  if (!Number.isSafeInteger(startedAt) || !Number.isSafeInteger(timeoutMs) || timeoutMs < 1) {
+    fail('LIVE_HEADLESS_TIMEOUT_INVALID')
+  }
+  return startedAt + timeoutMs
+}
+
+
+export function remainingLiveBudget(deadline, now = Date.now(), stageMaximum = DEFAULT_TIMEOUT_MS) {
+  if (!Number.isSafeInteger(deadline) || !Number.isSafeInteger(now) || !Number.isSafeInteger(stageMaximum) || stageMaximum < 1) {
+    fail('LIVE_HEADLESS_TOTAL_TIMEOUT')
+  }
+  const remaining = deadline - now
+  if (remaining <= 0) fail('LIVE_HEADLESS_TOTAL_TIMEOUT')
+  return Math.min(remaining, stageMaximum)
+}
+
 function contained(root, candidate) {
   const relative = path.relative(root, candidate)
   return relative === '' || (!relative.startsWith(`..${path.sep}`) && relative !== '..' && !path.isAbsolute(relative))
@@ -152,7 +198,10 @@ async function runCommand(command, args, { cwd, env, timeoutMs, shell = false })
 
 async function requireCommand(command, args, options, code) {
   const result = await runCommand(command, args, options)
-  if (result.timedOut) fail(`${code}_TIMEOUT`)
+  if (result.timedOut) {
+    if (typeof options.deadline === 'number' && Date.now() >= options.deadline) fail('LIVE_HEADLESS_TOTAL_TIMEOUT')
+    fail(`${code}_TIMEOUT`)
+  }
   if (result.code !== 0) fail(code)
 }
 
@@ -177,20 +226,52 @@ async function artifactMap(artifactsRoot) {
   return result
 }
 
-async function buildTarballs(runRoot) {
+async function buildTarballs(runRoot, deadline) {
   const artifactsRoot = path.join(runRoot, 'artifacts')
   await mkdir(artifactsRoot, { recursive: true })
   const userConfig = path.join(runRoot, 'pnpm-userconfig.cjs')
   await writeFile(userConfig, 'registry=https://registry.npmjs.org/\n', { encoding: 'utf8', flag: 'wx' })
-  const options = { cwd: PROJECT_ROOT, env: createPnpmEnvironment(), timeoutMs: DEFAULT_TIMEOUT_MS, shell: process.platform === 'win32' }
-  await requireCommand(pnpmCommand(), ['pnpm', `--config.userconfig=${userConfig}`, 'build'], options, 'LIVE_HEADLESS_BUILD_FAILED')
+  const commandOptions = () => ({
+    cwd: PROJECT_ROOT,
+    env: createPnpmEnvironment(),
+    timeoutMs: remainingLiveBudget(deadline),
+    deadline,
+    shell: process.platform === 'win32',
+  })
+  await requireCommand(pnpmCommand(), ['pnpm', `--config.userconfig=${userConfig}`, 'build'], commandOptions(), 'LIVE_HEADLESS_BUILD_FAILED')
   const filters = PROJECT_PACKAGES.flatMap(([name]) => ['--filter', name])
-  await requireCommand(pnpmCommand(), ['pnpm', `--config.userconfig=${userConfig}`, ...filters, 'pack', '--pack-destination', artifactsRoot], options, 'LIVE_HEADLESS_PACK_FAILED')
+  await requireCommand(pnpmCommand(), ['pnpm', `--config.userconfig=${userConfig}`, ...filters, 'pack', '--pack-destination', artifactsRoot], commandOptions(), 'LIVE_HEADLESS_PACK_FAILED')
   for (const fixture of ['headless-limits']) {
     const fixtureRoot = path.join(PROJECT_ROOT, 'tests', 'fixtures', 'live', fixture)
-    await requireCommand(pnpmCommand(), ['pnpm', '--dir', fixtureRoot, 'pack', '--pack-destination', artifactsRoot], options, 'LIVE_HEADLESS_FIXTURE_PACK_FAILED')
+    await requireCommand(pnpmCommand(), ['pnpm', '--dir', fixtureRoot, 'pack', '--pack-destination', artifactsRoot], commandOptions(), 'LIVE_HEADLESS_FIXTURE_PACK_FAILED')
   }
   return artifactMap(artifactsRoot)
+}
+
+
+export function createLiveWorkerCalls({ taskId, taskRoot }) {
+  const input = { path: 'input/data.csv', mediaType: 'text/csv' }
+  return [
+    {
+      taskId, schemaVersion: '1.0', taskRoot, stageId: 'S001-quality-profile', runId: 'live-quality-001',
+      capability: 'quality', operation: 'quality.profile', inputs: [input],
+      parameters: {
+        fields: [
+          { name: 'record_id', logicalType: 'identifier', nullable: false },
+          { name: 'segment', logicalType: 'category', nullable: false },
+          { name: 'revenue', logicalType: 'number', nullable: false },
+          { name: 'orders', logicalType: 'integer', nullable: false },
+        ],
+        rules: [{ field: 'record_id', kind: 'unique', args: {} }],
+      },
+      outputDir: 'work/live/quality', limits: { timeoutSeconds: WORKER_TIMEOUT_SECONDS, maxOutputBytes: WORKER_MAX_OUTPUT_BYTES },
+    },
+    {
+      taskId, schemaVersion: '1.0', taskRoot, stageId: 'S002-statistics-descriptive', runId: 'live-statistics-001',
+      capability: 'statistics', operation: 'statistics.descriptive', inputs: [input], parameters: { fields: ['revenue', 'orders'] },
+      outputDir: 'work/live/statistics', limits: { timeoutSeconds: WORKER_TIMEOUT_SECONDS, maxOutputBytes: WORKER_MAX_OUTPUT_BYTES },
+    },
+  ]
 }
 
 function taskPlan(taskId) {
@@ -236,7 +317,7 @@ async function writeProfile(profileDir, artifacts) {
   await writeFile(path.join(profileDir, 'pnpm-workspace.yaml'), 'packages:\n  - .\n', { encoding: 'utf8', flag: 'wx' })
 }
 
-async function installProfile(dshHome, artifacts, runRoot) {
+async function installProfile(dshHome, artifacts, runRoot, deadline) {
   const profilesRoot = path.resolve(dshHome, 'profiles')
   const profileDir = path.resolve(profilesRoot, PROFILE_NAME)
   if (!contained(profilesRoot, profileDir)) fail('LIVE_HEADLESS_PROFILE_PATH_INVALID')
@@ -246,7 +327,7 @@ async function installProfile(dshHome, artifacts, runRoot) {
   try {
     await writeProfile(profileDir, artifacts)
     await requireCommand(pnpmCommand(), ['pnpm', `--config.userconfig=${path.join(runRoot, 'pnpm-userconfig.cjs')}`, 'install', '--offline', '--ignore-workspace', '--lockfile=false', '--ignore-scripts', '--config.link-workspace-packages=false'], {
-      cwd: profileDir, env: createPnpmEnvironment(), timeoutMs: DEFAULT_TIMEOUT_MS, shell: process.platform === 'win32',
+      cwd: profileDir, env: createPnpmEnvironment(), timeoutMs: remainingLiveBudget(deadline), deadline, shell: process.platform === 'win32',
     }, 'LIVE_HEADLESS_PROFILE_INSTALL_FAILED')
     return profileDir
   } catch (error) {
@@ -322,10 +403,12 @@ async function workflowEvidence(taskId, taskRoot) {
   return { eventTypes: [...new Set(events.map(event => event.type))].sort(), completedStages: requiredStages, artifactSha256: artifactHashes.sort() }
 }
 
-function assertSessionEvidence(summary) {
+export function assertSessionEvidence(summary) {
   const required = ['turn/start', 'turn/end', 'assistant/message', 'tool/call', 'tool/result', 'approval/asked', 'approval/decided']
   if (required.some(type => !summary.eventTypes.includes(type))) fail('LIVE_HEADLESS_SESSION_EVIDENCE_MISSING')
-  if (summary.workerCalls < 2 || summary.toolResults < 2 || summary.approvalsAsked < 2 || summary.approvalsDecided < 2) fail('LIVE_HEADLESS_SESSION_EVIDENCE_MISSING')
+  if (summary.workerCalls !== 2 || summary.toolResults !== 2 || summary.approvalsAsked !== 2 || summary.approvalsDecided !== 2) {
+    fail('LIVE_HEADLESS_SESSION_EVIDENCE_MISSING')
+  }
   if (!summary.models.includes('deepseek-official/deepseek-v4-flash')) fail('LIVE_HEADLESS_MODEL_EVIDENCE_MISSING')
 }
 
@@ -378,32 +461,37 @@ function dshChildEnvironment(extra) {
   return environment
 }
 
-async function runProfileCompositionPreflight(profileDir, dshHome) {
+async function runProfileCompositionPreflight(profileDir, dshHome, deadline) {
   const executable = path.join(profileDir, 'node_modules', '@deepseek-ai', 'dsh', 'lib', 'bin.js')
   if (!existsSync(executable)) fail('LIVE_HEADLESS_DSH_BINARY_MISSING')
   const result = await runCommand(process.execPath, [executable, ...profileCompositionPreflightArgs()], {
     cwd: profileDir,
     env: dshChildEnvironment({ DSH_HOME: dshHome, DSH_TELEMETRY_DISABLED: '1' }),
-    timeoutMs: 30_000,
+    timeoutMs: remainingLiveBudget(deadline, Date.now(), 30_000),
   })
-  if (result.timedOut) fail('LIVE_HEADLESS_PROFILE_COMPOSITION_TIMEOUT')
+  if (result.timedOut) {
+    if (Date.now() >= deadline) fail('LIVE_HEADLESS_TOTAL_TIMEOUT')
+    fail('LIVE_HEADLESS_PROFILE_COMPOSITION_TIMEOUT')
+  }
   if (result.code !== 0) fail('LIVE_HEADLESS_PROFILE_COMPOSITION_FAILED')
 }
 
 
-function livePrompt({ taskId, taskRoot }) {
+function livePrompt(calls) {
+  if (!Array.isArray(calls) || calls.length !== 2) fail('LIVE_HEADLESS_WORKER_DIGEST_INVALID')
   return [
     'Execute only this controlled data-analysis test. Do not use shell, filesystem, web, planning, delivery, or any tool other than worker_run.',
     'Call worker_run exactly twice, sequentially, using the exact approved payloads below. Do not invent a third call.',
-    `First: taskId=${taskId}; taskRoot=${taskRoot}; stageId=S001-quality-profile; runId=live-quality-001; capability=quality; operation=quality.profile; inputs=[{path:input/data.csv,mediaType:text/csv}]; parameters={fields:[{name:record_id,logicalType:identifier,nullable:false},{name:segment,logicalType:category,nullable:false},{name:revenue,logicalType:number,nullable:false},{name:orders,logicalType:integer,nullable:false}],rules:[{field:record_id,kind:unique,args:{}}]}; outputDir=work/live/quality; limits={timeoutSeconds:${WORKER_TIMEOUT_SECONDS},maxOutputBytes:${WORKER_MAX_OUTPUT_BYTES}}.`,
-    `Second: taskId=${taskId}; taskRoot=${taskRoot}; stageId=S002-statistics-descriptive; runId=live-statistics-001; capability=statistics; operation=statistics.descriptive; inputs=[{path:input/data.csv,mediaType:text/csv}]; parameters={fields:[revenue,orders]}; outputDir=work/live/statistics; limits={timeoutSeconds:${WORKER_TIMEOUT_SECONDS},maxOutputBytes:${WORKER_MAX_OUTPUT_BYTES}}.`,
+    `First JSON arguments: ${JSON.stringify(calls[0])}`,
+    `Second JSON arguments: ${JSON.stringify(calls[1])}`,
     'After the two successful tool results, reply with a one-sentence completion note.',
   ].join('\n')
 }
 
-async function runHeadless(profileDir, dshHome, task, limits) {
+async function runHeadless(profileDir, dshHome, task, limits, deadline) {
   const executable = path.join(profileDir, 'node_modules', '@deepseek-ai', 'dsh', 'lib', 'bin.js')
   if (!existsSync(executable)) fail('LIVE_HEADLESS_DSH_BINARY_MISSING')
+  const calls = createLiveWorkerCalls(task)
   const environment = dshChildEnvironment({
     DSH_HOME: dshHome,
     DA_WORKSPACE_ROOT: task.workspaceRoot,
@@ -411,10 +499,18 @@ async function runHeadless(profileDir, dshHome, task, limits) {
     DA_PYTHON: path.join(PROJECT_ROOT, '.venv', 'Scripts', 'python.exe'),
     DA_LIVE_MAX_MODEL_CALLS: String(limits.maxModelCalls),
     DA_LIVE_MAX_TOKENS: String(limits.maxTokens),
+    ...createWorkerDigestEnvironment(calls),
     DSH_TELEMETRY_DISABLED: '1',
   })
-  const result = await runCommand(process.execPath, [executable, '--profile', PROFILE_NAME, livePrompt(task)], { cwd: task.taskRoot, env: environment, timeoutMs: DEFAULT_TIMEOUT_MS })
-  if (result.timedOut) fail('LIVE_HEADLESS_DSH_TIMEOUT')
+  const result = await runCommand(process.execPath, [executable, '--profile', PROFILE_NAME, livePrompt(calls)], {
+    cwd: task.taskRoot,
+    env: environment,
+    timeoutMs: remainingLiveBudget(deadline),
+  })
+  if (result.timedOut) {
+    if (Date.now() >= deadline) fail('LIVE_HEADLESS_TOTAL_TIMEOUT')
+    fail('LIVE_HEADLESS_DSH_TIMEOUT')
+  }
   if (result.code !== 0) fail(classifyDshFailure(result.stderr))
 }
 
@@ -442,17 +538,19 @@ export function assertLiveHeadlessGate(options, environment = process.env) {
 
 async function main() {
   const options = assertLiveHeadlessGate(parseLiveHeadlessOptions(process.argv.slice(2)))
+  const startedAt = Date.now()
+  const deadline = createLiveDeadline(startedAt, options.timeoutMs)
   const configuredDshHome = path.resolve(process.env.DSH_HOME); const runRoot = path.join(PROJECT_ROOT, 'try', 'live-headless', safeRunId())
   const dshHome = configuredDshHome
-  await mkdir(path.dirname(runRoot), { recursive: true }); await mkdir(runRoot, { recursive: false }); const startedAt = Date.now(); let profileDir; let phase = 'tarball-build'
+  await mkdir(path.dirname(runRoot), { recursive: true }); await mkdir(runRoot, { recursive: false }); let profileDir; let phase = 'tarball-build'
   try {
-    const artifacts = await buildTarballs(runRoot); phase = 'task-prepare'; const task = await prepareTask(runRoot)
+    const artifacts = await buildTarballs(runRoot, deadline); phase = 'task-prepare'; const task = await prepareTask(runRoot)
     const before = await sessionPaths(path.join(dshHome, 'sessions'))
-    phase = 'profile-install'; profileDir = await installProfile(dshHome, artifacts, runRoot)
+    phase = 'profile-install'; profileDir = await installProfile(dshHome, artifacts, runRoot, deadline)
     phase = 'profile-composition-preflight'
-    await runProfileCompositionPreflight(profileDir, dshHome)
+    await runProfileCompositionPreflight(profileDir, dshHome, deadline)
     phase = 'headless-task'
-    await runHeadless(profileDir, dshHome, task, options)
+    await runHeadless(profileDir, dshHome, task, options, deadline)
     phase = 'evidence-readback'
     const session = await readNewSession(before, path.join(dshHome, 'sessions')); const workflow = await workflowEvidence(task.taskId, task.taskRoot)
     assertSessionEvidence(session.summary)
