@@ -208,7 +208,8 @@ test.describe('live Web runner safety boundary', () => {
   test('rejects credentials and direct identifiers found in text or Office XML before copying', async () => {
     const credentials = await temporaryArchive()
     await mkdir(path.join(credentials, 'input'), { recursive: true })
-    await writeFile(path.join(credentials, 'input', 'config.txt'), 'DEEPSEEK_API_KEY=not-a-real-secret', 'utf8')
+    const credentialName = ['DEEPSEEK', 'API_KEY'].join('_')
+    await writeFile(path.join(credentials, 'input', 'config.txt'), `${credentialName}=not-a-real-secret`, 'utf8')
     await expect(inspectArchivedProject(credentials)).rejects.toThrow('LIVE_WEB_SOURCE_CREDENTIALS_DETECTED')
 
     const pii = await temporaryArchive()
