@@ -324,6 +324,14 @@ describe('live Headless runner safety boundary', () => {
       expect(session.summary.sessionId).toBe(sessionId)
       expect(session.summary.eventTypes).toContain('session')
       expect(() => assertSessionEvidence(session.summary)).not.toThrow()
+
+      const secondApproval = events.find(event => event.type === 'approval/asked' && event.data.id === 'approval-2')
+      if (secondApproval === undefined) throw new Error('test fixture missing second approval')
+      secondApproval.data.callId = 'call-1'
+      const duplicateApprovalContent = `${header}${events.map(event => JSON.stringify(event)).join('\n')}\n`
+      await writeFile(path.join(sessionDirectory, 'session.jsonl.zstd'), zstdCompressSync(duplicateApprovalContent))
+      const duplicateApproval = await readNewSession(new Set(), root, taskRoot, startedAt, startedAt + 10)
+      expect(() => assertSessionEvidence(duplicateApproval.summary)).toThrow('LIVE_HEADLESS_SESSION_EVIDENCE_MISSING')
     } finally {
       await rm(root, { recursive: true, force: true })
     }

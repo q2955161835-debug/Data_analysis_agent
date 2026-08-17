@@ -527,12 +527,14 @@ function summarizeSession(events, sessionFile) {
   }
   const workerIds = new Set(workerCallIds); const resultIds = new Set(toolResultCallIds)
   const askedIds = new Set(askedById.keys()); const decidedIds = new Set(decidedById.keys())
+  const askedCallIds = new Set([...askedById.values()].map(asked => asked.callId).filter(callId => typeof callId === 'string'))
   const sameSet = (left, right) => left.size === right.size && [...left].every(value => right.has(value))
   const exactCallEvidence = !duplicateCorrelation
     && toolCalls === 2 && workerCalls === 2 && workerCallIds.length === 2 && workerIds.size === 2
     && toolResults === 2 && toolResultCallIds.length === 2 && resultIds.size === 2 && sameSet(workerIds, resultIds)
     && approvalsAsked === 2 && askedIds.size === 2
     && [...askedById.values()].every(asked => asked.toolName === 'worker_run' && typeof asked.callId === 'string' && workerIds.has(asked.callId))
+    && askedCallIds.size === 2 && sameSet(workerIds, askedCallIds)
     && approvalsDecided === 2 && decidedIds.size === 2 && sameSet(askedIds, decidedIds)
     && [...decidedById.values()].every(outcome => outcome === 'allowed-once')
   const exactModelEvidence = requestHeaders > 0 && requestRoutesExact
