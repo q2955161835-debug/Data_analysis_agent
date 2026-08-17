@@ -7,6 +7,7 @@ import {
   listHarnessSkills,
   loadHarnessSkill,
   observeSessionEvents,
+  recoverHarnessSession,
   requestHarnessApproval,
   type ProjectSessionEventSummary,
 } from './sessions.js'
@@ -40,6 +41,7 @@ export interface HarnessBridge {
   loadSkill(name: string, cwd: string): Promise<{ name: string; description: string; content: string }>
   requestApproval(request: { id: string; summary: string }): Promise<'approved' | 'denied' | 'cancelled'>
   forkSession(sourceSessionId: string, boundaryEventId: string, childSessionId: string): Promise<void>
+  recoverSession(sessionId: string): Promise<import('./sessions.js').RecoveredHarnessSession>
 }
 
 
@@ -55,5 +57,6 @@ export function createHarnessBridge(context: unknown): HarnessBridge {
     loadSkill: (name, cwd) => loadHarnessSkill(context, name, cwd),
     requestApproval: request => requestHarnessApproval(context, request),
     forkSession: (source, boundary, child) => forkHarnessSession(context, source, boundary, child),
+    recoverSession: sessionId => recoverHarnessSession(context, sessionId),
   }
 }

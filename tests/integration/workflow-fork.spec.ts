@@ -19,6 +19,8 @@ beforeEach(async () => {
   await rm(workspaceRoot, { recursive: true, force: true })
   const source = await createTask({ workspaceRoot, date: '20260816', slug: 'fork-source', title: 'Fork source' })
   await writeFile(path.join(source.taskRoot, 'input', 'source.csv'), 'id\n1\n', 'utf8')
+  await mkdir(path.join(source.taskRoot, 'work', 'stages', 'S001-quality', 'runs', 'quality-1'), { recursive: true })
+  await writeFile(path.join(source.taskRoot, 'work', 'stages', 'S001-quality', 'runs', 'quality-1', 'profile.json'), '{"complete":true}\n', 'utf8')
   await mkdir(path.join(source.taskRoot, 'output', 'candidate', 'v1'), { recursive: true })
   await writeFile(path.join(source.taskRoot, 'output', 'candidate', 'v1', 'draft.txt'), 'private draft', 'utf8')
   const plan: WorkflowPlan = {
@@ -46,6 +48,33 @@ describe('workflow fork integration', () => {
     })
     expect(context.sessions.forks).toEqual([['source', 7, 'child']])
     await expect(readFile(path.join(result.childTaskRoot, 'input', 'source.csv'), 'utf8')).resolves.toBe('id\n1\n')
+    await expect(stat(path.join(result.childTaskRoot, 'output', 'candidate', 'v1', 'draft.txt')))
+      .rejects.toMatchObject({ code: 'ENOENT' })
+    const events = []
+    for await (const event of new EventStore(result.childTaskRoot).read(childTaskId)) events.push(event)
+    expect(project(events).approvals).toEqual({})
+  })
+
+  test('reuses selected completed-quality evidence as read-only child input without inheriting parent work or output trees', async () => {
+    const context = createFakeContext()
+    const result = await forkWorkflow({
+      bridge: createHarnessBridge(context), workspaceRoot, sourceTaskId,
+      sourceSessionId: 'source', boundaryEventId: 'evt-7', childTaskId,
+      createSessionId: () => 'child', createEventId: () => 'fork-proposed',
+      readonlyEvidence: [{
+        path: 'work/stages/S001-quality/runs/quality-1/profile.json',
+        sha256: 'b'.repeat(64), mediaType: 'application/json',
+      }],
+    })
+
+    expect(result.readonlyEvidence).toEqual([{
+      path: 'input/evidence/001.json', sha256: 'b'.repeat(64), mediaType: 'application/json',
+    }])
+    const evidence = path.join(result.childTaskRoot, 'input', 'evidence', '001.json')
+    await expect(readFile(evidence, 'utf8')).resolves.toBe('{"complete":true}\n')
+    expect((await stat(evidence)).mode & 0o222).toBe(0)
+    await expect(stat(path.join(result.childTaskRoot, 'work', 'stages', 'S001-quality', 'runs', 'quality-1', 'profile.json')))
+      .rejects.toMatchObject({ code: 'ENOENT' })
     await expect(stat(path.join(result.childTaskRoot, 'output', 'candidate', 'v1', 'draft.txt')))
       .rejects.toMatchObject({ code: 'ENOENT' })
     const events = []

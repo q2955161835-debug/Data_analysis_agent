@@ -42,6 +42,14 @@ export interface ProjectSessionEventSummary {
 }
 
 
+export interface RecoveredHarnessSession {
+  sessionId: string
+  eventCount: number
+  lastSequence?: number
+  events: ProjectSessionEventSummary[]
+}
+
+
 function safeIdentifier(value: unknown): string | undefined {
   return typeof value === 'string' && /^[\p{L}\p{N}._:-]{1,128}$/u.test(value) ? value : undefined
 }
@@ -136,6 +144,35 @@ export async function forkHarnessSession(
   }
   const fork = forkCandidate.bind(sessions) as UnknownFunction
   await Promise.resolve(fork(sourceSessionId, eventSequence(source, boundaryEventId), childSessionId))
+}
+
+
+export async function recoverHarnessSession(
+  context: unknown,
+  sessionId: string,
+): Promise<RecoveredHarnessSession> {
+  const safeSessionId = safeIdentifier(sessionId)
+  if (safeSessionId === undefined) {
+    throw new HarnessAdapterError('HARNESS_SESSION_NOT_FOUND', 'Session identifier is invalid')
+  }
+  const sessions = record(context)?.sessions
+  const get = functionAt(sessions, 'get')
+  const session = await Promise.resolve(get(safeSessionId))
+  if (session === undefined) {
+    throw new HarnessAdapterError('HARNESS_SESSION_NOT_FOUND', `Session ${safeSessionId} was not found`)
+  }
+  const events = record(session)?.events
+  if (!Array.isArray(events)) {
+    throw new HarnessAdapterError('HARNESS_SESSION_NOT_RESTORED', `Session ${safeSessionId} has no restored event history`)
+  }
+  const summaries = events.map(event => eventSummary(safeSessionId, event))
+  const sequences = summaries.flatMap(event => event.sequence === undefined ? [] : [event.sequence])
+  return {
+    sessionId: safeSessionId,
+    eventCount: summaries.length,
+    ...(sequences.length === 0 ? {} : { lastSequence: Math.max(...sequences) }),
+    events: summaries,
+  }
 }
 
 

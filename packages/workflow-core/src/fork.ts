@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { chmod, copyFile, lstat, mkdir, readdir, rm } from 'node:fs/promises'
 import path from 'node:path'
 
-import type { WorkflowEvent, WorkflowPlan } from '@data-analysis-agent/contracts'
+import { assertRelativeArtifactPath, type ArtifactRef, type WorkflowEvent, type WorkflowPlan } from '@data-analysis-agent/contracts'
 import type { HarnessBridge } from '@data-analysis-agent/harness-adapter'
 import {
   assertExistingDirectoryContained,
@@ -24,6 +24,7 @@ export interface ForkWorkflowOptions {
   sourceSessionId: string
   boundaryEventId: string
   childTaskId: string
+  readonlyEvidence?: ArtifactRef[]
   createSessionId?(): string
   createEventId?(): string
   now?(): string
@@ -34,6 +35,7 @@ export interface ForkWorkflowResult {
   childSessionId: string
   childTaskId: string
   childTaskRoot: string
+  readonlyEvidence: ArtifactRef[]
 }
 
 
@@ -59,6 +61,45 @@ async function copyReadonlyTree(source: string, destination: string): Promise<vo
       })
     }
   }
+}
+
+
+function evidenceDestination(index: number, evidence: ArtifactRef): ArtifactRef {
+  const extension = path.extname(evidence.path)
+  const safeExtension = /^\.[A-Za-z0-9]{1,16}$/u.test(extension) ? extension : '.bin'
+  return {
+    ...evidence,
+    path: `input/evidence/${String(index + 1).padStart(3, '0')}${safeExtension}`,
+  }
+}
+
+
+async function copyReadonlyEvidence(
+  sourceTaskRoot: string,
+  childTaskRoot: string,
+  evidence: ArtifactRef[],
+): Promise<ArtifactRef[]> {
+  if (!Array.isArray(evidence)) workflowError('FORK_EVIDENCE_INVALID', 'fork evidence must be an array')
+  if (evidence.length === 0) return []
+  const childEvidenceRoot = containedPath(childTaskRoot, 'input', 'evidence')
+  await mkdir(childEvidenceRoot, { recursive: true })
+  const copied: ArtifactRef[] = []
+  for (const [index, reference] of evidence.entries()) {
+    assertRelativeArtifactPath(reference.path)
+    const sourcePath = containedPath(sourceTaskRoot, reference.path)
+    const details = await lstat(sourcePath).catch(() => undefined)
+    if (details === undefined || !details.isFile() || details.isSymbolicLink()) {
+      workflowError('FORK_EVIDENCE_UNAVAILABLE', 'fork evidence must be an existing regular file', {
+        path: reference.path,
+      })
+    }
+    const childReference = evidenceDestination(index, reference)
+    const destinationPath = containedPath(childTaskRoot, childReference.path)
+    await copyFile(sourcePath, destinationPath)
+    await chmod(destinationPath, 0o444)
+    copied.push(childReference)
+  }
+  return copied
 }
 
 
@@ -117,6 +158,11 @@ export async function forkWorkflow(options: ForkWorkflowOptions): Promise<ForkWo
     })
     childTaskRoot = created.taskRoot
     await copyReadonlyTree(sourceInput, containedPath(childTaskRoot, 'input'))
+    const readonlyEvidence = await copyReadonlyEvidence(
+      sourceTaskRoot,
+      childTaskRoot,
+      options.readonlyEvidence ?? [],
+    )
 
     const childPlans = history.map(plan => childPlan(plan, options.childTaskId))
     const childPlanStore = new PlanStore(childTaskRoot)
@@ -138,7 +184,7 @@ export async function forkWorkflow(options: ForkWorkflowOptions): Promise<ForkWo
       options.boundaryEventId,
       childSessionId,
     )
-    return { childSessionId, childTaskId: options.childTaskId, childTaskRoot }
+    return { childSessionId, childTaskId: options.childTaskId, childTaskRoot, readonlyEvidence }
   } catch (error) {
     if (childTaskRoot !== undefined) {
       await rm(childTaskRoot, { recursive: true, force: true })

@@ -52,6 +52,29 @@ describe('HarnessBridge sessions, skills, and approval', () => {
     expect(context.sessions.forks).toEqual([['source', 7, 'child']])
   })
 
+  test('recovers only a sanitized snapshot of an already-restored live session', async () => {
+    const context = createFakeContext()
+    context.sessions.source.events.push({
+      seq: 8,
+      eventId: 'resume-event',
+      data: { taskId: 'task-1', runId: 'run-2', apiKey: 'must-not-escape' },
+    })
+    const bridge = createHarnessBridge(context)
+
+    await expect(bridge.recoverSession('source')).resolves.toEqual({
+      sessionId: 'source',
+      eventCount: 2,
+      lastSequence: 8,
+      events: [
+        { sessionId: 'source', kind: 'unknown', sequence: 7, eventId: 'evt-7' },
+        { sessionId: 'source', kind: 'unknown', sequence: 8, eventId: 'resume-event', taskId: 'task-1', runId: 'run-2' },
+      ],
+    })
+    await expect(bridge.recoverSession('missing')).rejects.toEqual(
+      expect.objectContaining<Partial<HarnessAdapterError>>({ code: 'HARNESS_SESSION_NOT_FOUND' }),
+    )
+  })
+
   test('reports an unsupported boundary fork instead of simulating success', async () => {
     const context = createFakeContext()
     ;(context.sessions as { fork?: unknown }).fork = undefined

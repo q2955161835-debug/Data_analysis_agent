@@ -16,6 +16,7 @@
     "test:live:headless": "pnpm test:e2e:headless",
     "test:e2e:web": "node scripts/live-web.mjs",
     "test:live:web": "pnpm test:e2e:web",
+    "test:live:recovery": "node scripts/live-failure-injection.mjs",
     "test:skills": "vitest run packages/skills-runtime/tests",
     "test:python": "node scripts/run-python-tests.mjs",
     "doctor": "node scripts/doctor.mjs",
