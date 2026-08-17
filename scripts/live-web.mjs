@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
-import { cp, lstat, mkdir, readdir, readFile, rm, rmdir, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -103,14 +103,39 @@ function relativePath(root, filename) {
 }
 
 
-async function sourceFiles(root) {
+function assertSourceBudget(deadline) {
+  if (deadline !== undefined) remainingLiveWebBudget(deadline)
+}
+
+
+async function readSourceFile(filename, deadline, encoding) {
+  const timeoutMs = deadline === undefined ? undefined : remainingLiveWebBudget(deadline)
+  try {
+    const result = timeoutMs === undefined
+      ? encoding === undefined ? await readFile(filename) : await readFile(filename, encoding)
+      : encoding === undefined
+        ? await readFile(filename, { signal: AbortSignal.timeout(timeoutMs) })
+        : await readFile(filename, { encoding, signal: AbortSignal.timeout(timeoutMs) })
+    assertSourceBudget(deadline)
+    return result
+  } catch (error) {
+    if (deadline !== undefined && Date.now() >= deadline) fail('LIVE_WEB_TOTAL_TIMEOUT')
+    throw error
+  }
+}
+
+
+async function sourceFiles(root, deadline) {
+  assertSourceBudget(deadline)
   const sourceRoot = path.resolve(root)
   const rootStatus = await lstat(sourceRoot).catch(() => undefined)
   if (rootStatus === undefined || !rootStatus.isDirectory() || rootStatus.isSymbolicLink()) fail('LIVE_WEB_SOURCE_ROOT_INVALID')
   const files = []
   async function walk(current) {
+    assertSourceBudget(deadline)
     const entries = await readdir(current, { withFileTypes: true })
     for (const entry of entries.sort((left, right) => left.name.localeCompare(right.name))) {
+      assertSourceBudget(deadline)
       const filename = path.resolve(current, entry.name)
       if (!contained(sourceRoot, filename)) fail('LIVE_WEB_SOURCE_PATH_INVALID')
       const status = await lstat(filename)
@@ -130,11 +155,12 @@ function sha256(value) {
 }
 
 
-export async function sourceManifest(root) {
-  const { files } = await sourceFiles(root)
+export async function sourceManifest(root, deadline) {
+  const { files } = await sourceFiles(root, deadline)
   const entries = []
   for (const file of files) {
-    const bytes = await readFile(file.filename)
+    assertSourceBudget(deadline)
+    const bytes = await readSourceFile(file.filename, deadline)
     entries.push({ path: file.relative, size: file.size, sha256: sha256(bytes) })
   }
   return { schemaVersion: '1.0', entries }
@@ -145,7 +171,10 @@ function sourceCredentialOrPiiCode(text) {
   if (/-----BEGIN(?: [A-Z]+)? PRIVATE KEY-----/iu.test(text)
     || /(?:DEEPSEEK|OPENAI|API)[_ -]?KEY\s*[:=]/iu.test(text)
     || /authorization\s*:\s*bearer\s+\S+/iu.test(text)
-    || /\b(?:sk|ds)-[A-Za-z0-9_-]{12,}\b/u.test(text)) return 'LIVE_WEB_SOURCE_CREDENTIALS_DETECTED'
+    || /\b(?:sk|ds)-[A-Za-z0-9_-]{12,}\b/u.test(text)
+    || /(?:^|[^A-Za-z0-9])(?:[A-Za-z0-9]+[_-])?(?:password|token|secret)\s*[:=]\s*["']?(?!(?:example|placeholder|sentinel|test)\b|[$<])[^\s"'`,;#]{8,}/iu.test(text)) {
+    return 'LIVE_WEB_SOURCE_CREDENTIALS_DETECTED'
+  }
   if (/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/iu.test(text)
     || /(?<!\d)1[3-9]\d{9}(?!\d)/u.test(text)
     || /(?<!\d)\d{17}[\dXx](?!\d)/u.test(text)) return 'LIVE_WEB_SOURCE_PII_SUSPECTED'
@@ -153,7 +182,8 @@ function sourceCredentialOrPiiCode(text) {
 }
 
 
-function officeXmlContents(archive) {
+function officeXmlContents(archive, deadline) {
+  assertSourceBudget(deadline)
   let end = -1
   for (let index = archive.length - 22; index >= Math.max(0, archive.length - 65_557); index -= 1) {
     if (archive.readUInt32LE(index) === 0x06054b50) { end = index; break }
@@ -166,6 +196,7 @@ function officeXmlContents(archive) {
   const xml = []
   let offset = centralOffset
   for (let index = 0; index < entries; index += 1) {
+    assertSourceBudget(deadline)
     if (offset + 46 > archive.length || archive.readUInt32LE(offset) !== 0x02014b50) fail('LIVE_WEB_OFFICE_ARCHIVE_INVALID')
     const method = archive.readUInt16LE(offset + 10)
     const compressedSize = archive.readUInt32LE(offset + 20)
@@ -181,7 +212,7 @@ function officeXmlContents(archive) {
     const localExtraLength = archive.readUInt16LE(localOffset + 28)
     const dataOffset = localOffset + 30 + localNameLength + localExtraLength
     if (dataOffset + compressedSize > archive.length || uncompressedSize > MAX_OFFICE_XML_BYTES) fail('LIVE_WEB_OFFICE_ARCHIVE_INVALID')
-    if (/^(?:word|xl|ppt|docProps|customXml)\/.*\.xml$/iu.test(name)) {
+    if (/\.(?:xml|rels)$/iu.test(name)) {
       const compressed = archive.subarray(dataOffset, dataOffset + compressedSize)
       const content = method === 0 ? compressed : method === 8 ? inflateRawSync(compressed, { maxOutputLength: MAX_OFFICE_XML_BYTES }) : undefined
       if (content === undefined || content.length > MAX_OFFICE_XML_BYTES) fail('LIVE_WEB_OFFICE_ARCHIVE_INVALID')
@@ -198,13 +229,15 @@ function isOfficeDocument(relative) {
 }
 
 
-function blindScopeEntries(root) {
+function blindScopeEntries(root, deadline) {
+  assertSourceBudget(deadline)
   const sourceRoot = path.resolve(root)
   return readdir(sourceRoot, { withFileTypes: true }).then(entries => {
+    assertSourceBudget(deadline)
     const scope = entries
       .filter(entry => entry.name === 'input'
         || /^(?:chat|conversation|聊天记录)(?:[._-]|$)/iu.test(entry.name)
-        || ['task.json', 'metadata.json', 'request.md', 'request.txt'].includes(entry.name.toLowerCase()))
+        || ['request.md', 'request.txt'].includes(entry.name.toLowerCase()))
       .map(entry => entry.name)
       .sort((left, right) => left.localeCompare(right))
     if (!scope.includes('input') || !scope.some(entry => /^(?:chat|conversation|聊天记录)(?:[._-]|$)/iu.test(entry))) {
@@ -215,16 +248,20 @@ function blindScopeEntries(root) {
 }
 
 
-export async function inspectArchivedProject(root) {
-  const { sourceRoot, files } = await sourceFiles(root)
+export async function inspectArchivedProject(root, deadline) {
+  const { sourceRoot, files } = await sourceFiles(root, deadline)
   for (const file of files) {
+    assertSourceBudget(deadline)
+    if (file.relative === 'task.json' || file.relative === 'metadata.json') {
+      fail('LIVE_WEB_SOURCE_METADATA_DENIED')
+    }
     const pathCode = sourceCredentialOrPiiCode(file.relative)
     if (pathCode !== undefined) fail(pathCode)
-    const bytes = await readFile(file.filename)
+    const bytes = await readSourceFile(file.filename, deadline)
     const code = sourceCredentialOrPiiCode(bytes.toString('utf8'))
     if (code !== undefined) fail(code)
     if (isOfficeDocument(file.relative)) {
-      for (const xml of officeXmlContents(bytes)) {
+      for (const xml of officeXmlContents(bytes, deadline)) {
         const officeCode = sourceCredentialOrPiiCode(xml.toString('utf8'))
         if (officeCode !== undefined) fail(officeCode)
       }
@@ -232,28 +269,59 @@ export async function inspectArchivedProject(root) {
   }
   const manifest = {
     schemaVersion: '1.0',
-    entries: await Promise.all(files.map(async file => ({ path: file.relative, size: file.size, sha256: sha256(await readFile(file.filename)) }))),
+    entries: [],
   }
-  return { manifest, scope: await blindScopeEntries(sourceRoot) }
+  for (const file of files) {
+    assertSourceBudget(deadline)
+    manifest.entries.push({ path: file.relative, size: file.size, sha256: sha256(await readSourceFile(file.filename, deadline)) })
+  }
+  return { manifest, scope: await blindScopeEntries(sourceRoot, deadline) }
 }
 
 
-export async function copyBlindScope(source, target, scope) {
-  const { sourceRoot } = await sourceFiles(source)
+async function copyBlindEntry(sourceRoot, origin, destination, deadline) {
+  assertSourceBudget(deadline)
+  if (!contained(sourceRoot, origin)) fail('LIVE_WEB_SOURCE_PATH_INVALID')
+  const status = await lstat(origin)
+  if (status.isSymbolicLink()) fail('LIVE_WEB_SOURCE_REPARSE_POINT')
+  if (status.isDirectory()) {
+    await mkdir(destination)
+    for (const entry of (await readdir(origin, { withFileTypes: true })).sort((left, right) => left.name.localeCompare(right.name))) {
+      await copyBlindEntry(sourceRoot, path.join(origin, entry.name), path.join(destination, entry.name), deadline)
+    }
+    return
+  }
+  if (!status.isFile()) fail('LIVE_WEB_SOURCE_ENTRY_INVALID')
+  const contents = await readSourceFile(origin, deadline)
+  assertSourceBudget(deadline)
+  await writeFile(destination, contents, { flag: 'wx' })
+  assertSourceBudget(deadline)
+}
+
+
+export async function copyBlindScope(source, target, scope, deadline) {
+  const { sourceRoot } = await sourceFiles(source, deadline)
+  assertSourceBudget(deadline)
   const targetRoot = path.resolve(target)
   if (!path.isAbsolute(target) || contained(sourceRoot, targetRoot)) fail('LIVE_WEB_COPY_TARGET_INVALID')
-  const expectedScope = await blindScopeEntries(sourceRoot)
+  const expectedScope = await blindScopeEntries(sourceRoot, deadline)
   if (!Array.isArray(scope) || scope.length !== expectedScope.length || scope.some((entry, index) => entry !== expectedScope[index])) {
     fail('LIVE_WEB_SOURCE_SCOPE_INVALID')
   }
   try { await mkdir(targetRoot, { recursive: false }) } catch { fail('LIVE_WEB_COPY_TARGET_EXISTS') }
-  for (const relative of expectedScope) {
-    const origin = path.resolve(sourceRoot, relative)
-    const destination = path.resolve(targetRoot, relative)
-    if (!contained(sourceRoot, origin) || !contained(targetRoot, destination)) fail('LIVE_WEB_SOURCE_PATH_INVALID')
-    await cp(origin, destination, { recursive: true, force: false, errorOnExist: true, verbatimSymlinks: true })
+  try {
+    for (const relative of expectedScope) {
+      assertSourceBudget(deadline)
+      const origin = path.resolve(sourceRoot, relative)
+      const destination = path.resolve(targetRoot, relative)
+      if (!contained(sourceRoot, origin) || !contained(targetRoot, destination)) fail('LIVE_WEB_SOURCE_PATH_INVALID')
+      await copyBlindEntry(sourceRoot, origin, destination, deadline)
+    }
+    return targetRoot
+  } catch (error) {
+    await rm(targetRoot, { recursive: true, force: true })
+    throw error
   }
-  return targetRoot
 }
 
 
@@ -345,8 +413,22 @@ export function stableLiveWebFailureCode(error) {
  * Until the UI flow produces that full chain, fail closed rather than allowing
  * a Web surface check to masquerade as an E2E acceptance result.
  */
-export function assertRealWorkflowEvidence(_evidence) {
+export function assertRealWorkflowEvidence(evidence, expectedModel) {
+  const session = typeof evidence === 'object' && evidence !== null ? evidence.session : undefined
+  const sessionModel = typeof session === 'object' && session !== null ? session.model : undefined
+  if (expectedModel !== undefined && sessionModel !== expectedModel) {
+    fail('LIVE_WEB_WORKFLOW_EVIDENCE_BLOCKED')
+  }
   fail('LIVE_WEB_WORKFLOW_EVIDENCE_BLOCKED')
+}
+
+
+export function resolveLiveDoctorModel(report, requestedModel) {
+  const live = typeof report === 'object' && report !== null ? report.liveDeepSeek : undefined
+  const model = typeof live === 'object' && live !== null ? live.model : undefined
+  if (typeof model !== 'string' || model.length === 0) fail('LIVE_WEB_DOCTOR_FAILED')
+  if (model !== requestedModel) fail('LIVE_WEB_DOCTOR_MODEL_MISMATCH')
+  return model
 }
 
 
@@ -371,17 +453,29 @@ function dshChildEnvironment(extra) {
 }
 
 
-async function runCommand(command, args, { cwd, env, timeoutMs, deadline, captureStderr = false }) {
+async function runCommand(command, args, { cwd, env, timeoutMs, deadline, captureStderr = false, captureStdout = false }) {
   return new Promise((resolve, reject) => {
     let timedOut = false
     const stderr = []
     let stderrBytes = 0
+    const stdout = []
+    let stdoutBytes = 0
     const child = spawn(command, args, {
       cwd,
       env,
       shell: process.platform === 'win32' && command === pnpmCommand(),
-      stdio: captureStderr ? ['ignore', 'ignore', 'pipe'] : 'ignore',
+      stdio: [
+        'ignore',
+        captureStdout ? 'pipe' : 'ignore',
+        captureStderr ? 'pipe' : 'ignore',
+      ],
       windowsHide: true,
+    })
+    child.stdout?.on('data', chunk => {
+      if (stdoutBytes >= 8192) return
+      const bytes = Buffer.from(chunk)
+      stdout.push(bytes.subarray(0, 8192 - stdoutBytes))
+      stdoutBytes += bytes.length
     })
     child.stderr?.on('data', chunk => {
       if (stderrBytes >= 8192) return
@@ -393,7 +487,13 @@ async function runCommand(command, args, { cwd, env, timeoutMs, deadline, captur
     child.once('error', () => { clearTimeout(timer); reject(new Error('LIVE_WEB_COMMAND_START_FAILED')) })
     child.once('close', code => {
       clearTimeout(timer)
-      resolve({ code: code ?? 1, timedOut, deadlineExpired: typeof deadline === 'number' && Date.now() >= deadline, stderr: Buffer.concat(stderr).toString('utf8') })
+      resolve({
+        code: code ?? 1,
+        timedOut,
+        deadlineExpired: typeof deadline === 'number' && Date.now() >= deadline,
+        stderr: Buffer.concat(stderr).toString('utf8'),
+        stdout: Buffer.concat(stdout).toString('utf8'),
+      })
     })
   })
 }
@@ -406,6 +506,31 @@ async function requireCommand(command, args, options, code) {
     fail(`${code}_TIMEOUT`)
   }
   if (result.code !== 0) fail(code)
+}
+
+
+async function verifyDoctorLiveModel(requestedModel, dshHome, deadline) {
+  const result = await runCommand(process.execPath, [
+    path.join(PROJECT_ROOT, 'scripts', 'doctor.mjs'), '--require-live-deepseek', '--json',
+  ], {
+    cwd: PROJECT_ROOT,
+    env: dshChildEnvironment({ DSH_HOME: dshHome, DSH_TELEMETRY_DISABLED: '1' }),
+    timeoutMs: remainingLiveWebBudget(deadline, Date.now(), 30_000),
+    deadline,
+    captureStderr: true,
+    captureStdout: true,
+  })
+  if (result.timedOut) {
+    if (result.deadlineExpired) fail('LIVE_WEB_TOTAL_TIMEOUT')
+    fail('LIVE_WEB_DOCTOR_FAILED')
+  }
+  if (result.code !== 0) fail('LIVE_WEB_DOCTOR_FAILED')
+  try {
+    return resolveLiveDoctorModel(JSON.parse(result.stdout), requestedModel)
+  } catch (error) {
+    if (error instanceof Error && /^LIVE_WEB_DOCTOR_/u.test(error.message)) throw error
+    fail('LIVE_WEB_DOCTOR_FAILED')
+  }
 }
 
 
@@ -539,12 +664,30 @@ async function runProfileCompositionPreflight(profileDir, dshHome, deadline) {
 }
 
 
-async function stopOwnedProcess(child) {
-  if (child.exitCode !== null || child.killed) return
-  await new Promise(resolve => {
-    const timer = setTimeout(resolve, 5_000)
-    child.once('close', () => { clearTimeout(timer); resolve() })
-    child.kill()
+export async function stopOwnedProcess(child, timeoutMs = 5_000) {
+  if (child === undefined || child === null || typeof child.once !== 'function' || typeof child.kill !== 'function'
+    || !Number.isSafeInteger(timeoutMs) || timeoutMs < 1) {
+    fail('LIVE_WEB_OWNED_PROCESS_CLEANUP_FAILED')
+  }
+  if (child.exitCode !== null) return
+  await new Promise((resolve, reject) => {
+    let settled = false
+    const finish = error => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      child.removeListener?.('close', onClose)
+      if (error === undefined) resolve()
+      else reject(error)
+    }
+    const onClose = () => finish(undefined)
+    const timer = setTimeout(() => finish(new Error('LIVE_WEB_OWNED_PROCESS_CLEANUP_FAILED')), timeoutMs)
+    child.once('close', onClose)
+    try {
+      if (child.kill() === false) finish(new Error('LIVE_WEB_OWNED_PROCESS_CLEANUP_FAILED'))
+    } catch {
+      finish(new Error('LIVE_WEB_OWNED_PROCESS_CLEANUP_FAILED'))
+    }
   })
 }
 
@@ -568,7 +711,10 @@ async function startOfficialWeb(profileDir, environment, deadline) {
       if (settled) return
       settled = true
       clearTimeout(timer)
-      void stopOwnedProcess(child).finally(() => reject(new Error(code)))
+      void stopOwnedProcess(child).then(
+        () => reject(new Error(code)),
+        () => reject(new Error('LIVE_WEB_OWNED_PROCESS_CLEANUP_FAILED')),
+      )
     }
     const timer = setTimeout(() => rejectOnce(Date.now() >= deadline ? 'LIVE_WEB_TOTAL_TIMEOUT' : 'LIVE_WEB_PROCESS_READINESS_TIMEOUT'), timeoutMs)
     child.once('error', () => rejectOnce('LIVE_WEB_PROCESS_START_FAILED'))
@@ -658,49 +804,8 @@ async function prepareBlindTask(runRoot, stagedRoot) {
 }
 
 
-export async function snapshotSessionTree(sessionsRoot) {
-  const root = path.resolve(sessionsRoot)
-  const status = await lstat(root).catch(() => undefined)
-  if (status === undefined) return { root, existed: false, files: [], directories: [] }
-  if (!status.isDirectory() || status.isSymbolicLink()) fail('LIVE_WEB_SESSION_TREE_INVALID')
-  const files = []
-  const directories = []
-  const visit = async current => {
-    for (const entry of await readdir(current, { withFileTypes: true })) {
-      const filename = path.resolve(current, entry.name)
-      if (!contained(root, filename)) fail('LIVE_WEB_SESSION_TREE_INVALID')
-      const entryStatus = await lstat(filename)
-      if (entryStatus.isSymbolicLink()) fail('LIVE_WEB_SESSION_TREE_INVALID')
-      if (entryStatus.isDirectory()) {
-        directories.push(filename)
-        await visit(filename)
-      } else if (entryStatus.isFile()) files.push(filename)
-      else fail('LIVE_WEB_SESSION_TREE_INVALID')
-    }
-  }
-  await visit(root)
-  return { root, existed: true, files: files.sort(), directories: directories.sort() }
-}
-
-
-export async function removeNewSessionData(before, sessionsRoot) {
-  const root = path.resolve(sessionsRoot)
-  if (root !== before.root) fail('LIVE_WEB_SESSION_TREE_INVALID')
-  const after = await snapshotSessionTree(root)
-  const priorFiles = new Set(before.files)
-  const priorDirectories = new Set(before.directories)
-  for (const filename of after.files) {
-    if (!priorFiles.has(filename) && contained(root, filename)) await rm(filename, { force: true })
-  }
-  const afterFilesRemoved = await snapshotSessionTree(root)
-  const candidates = afterFilesRemoved.directories
-    .filter(directory => !priorDirectories.has(directory) && contained(root, directory))
-    .sort((left, right) => right.length - left.length)
-  for (const directory of candidates) await rmdir(directory)
-  if (!before.existed) {
-    const finalState = await snapshotSessionTree(root)
-    if (finalState.files.length === 0 && finalState.directories.length === 0) await rmdir(root)
-  }
+export function sessionCleanupBlocked() {
+  return { outcome: 'blocked', code: 'LIVE_WEB_SESSION_CLEANUP_BLOCKED' }
 }
 
 
@@ -734,6 +839,22 @@ async function runPlaywright(url, channel, task, options, runRoot, deadline) {
 }
 
 
+async function readWorkflowEvidence(filename) {
+  try {
+    const value = JSON.parse(await readFile(filename, 'utf8'))
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) fail('LIVE_WEB_WORKFLOW_EVIDENCE_BLOCKED')
+    const session = value.session
+    if (typeof session !== 'object' || session === null || Array.isArray(session) || typeof session.model !== 'string') {
+      fail('LIVE_WEB_WORKFLOW_EVIDENCE_BLOCKED')
+    }
+    return { session: { model: session.model } }
+  } catch (error) {
+    if (error instanceof Error && error.message === 'LIVE_WEB_WORKFLOW_EVIDENCE_BLOCKED') throw error
+    fail('LIVE_WEB_WORKFLOW_EVIDENCE_BLOCKED')
+  }
+}
+
+
 async function writeSafeReport(runRoot, report) {
   await writeFile(path.join(runRoot, 'report.json'), `${JSON.stringify(report, null, 2)}\n`, { encoding: 'utf8', flag: 'wx' })
 }
@@ -757,8 +878,8 @@ async function main() {
   let phase = 'source-inspection'
   let profileDir
   let web
-  let sessionsBefore
   let sourceBefore
+  let doctorModel
   try {
     await mkdir(path.dirname(runRoot), { recursive: true })
     await mkdir(runRoot, { recursive: false })
@@ -770,23 +891,26 @@ async function main() {
       task = { workspaceRoot, taskId: 'surface-smoke', taskRoot: workspaceRoot }
     } else {
       if (options.archivedProject === undefined) fail('LIVE_WEB_ARCHIVED_PROJECT_REQUIRED')
-      const inspection = await inspectArchivedProject(options.archivedProject)
+      const inspection = await inspectArchivedProject(options.archivedProject, deadline)
       sourceBefore = inspection.manifest
       await writeFile(path.join(runRoot, 'source-manifest-before.json'), `${JSON.stringify(sourceBefore, null, 2)}\n`, { encoding: 'utf8', flag: 'wx' })
       phase = 'blind-copy'
       const blindSource = path.join(runRoot, 'blind-source')
-      await copyBlindScope(options.archivedProject, blindSource, inspection.scope)
-      if (!manifestsMatch(sourceBefore, await sourceManifest(options.archivedProject))) fail('LIVE_WEB_SOURCE_MUTATED')
+      await copyBlindScope(options.archivedProject, blindSource, inspection.scope, deadline)
+      if (!manifestsMatch(sourceBefore, await sourceManifest(options.archivedProject, deadline))) fail('LIVE_WEB_SOURCE_MUTATED')
       phase = 'task-prepare'
       task = await prepareBlindTask(runRoot, blindSource)
     }
     phase = 'tarball-build'
     const artifacts = await buildTarballs(runRoot, deadline)
     phase = 'profile-install'
-    sessionsBefore = await snapshotSessionTree(path.join(dshHome, 'sessions'))
     profileDir = await installProfile(dshHome, artifacts, runRoot, deadline)
     phase = 'profile-composition-preflight'
     await runProfileCompositionPreflight(profileDir, dshHome, deadline)
+    if (!options.surfaceSmoke) {
+      phase = 'doctor-live-model'
+      doctorModel = await verifyDoctorLiveModel(options.model, dshHome, deadline)
+    }
     phase = 'web-start'
     web = await startOfficialWeb(profileDir, dshChildEnvironment({
       DSH_HOME: dshHome,
@@ -803,11 +927,11 @@ async function main() {
     await runPlaywright(web.url, channel, task, options, runRoot, deadline)
     if (!options.surfaceSmoke) {
       phase = 'source-postcheck'
-      if (options.archivedProject === undefined || sourceBefore === undefined || !manifestsMatch(sourceBefore, await sourceManifest(options.archivedProject))) {
+      if (options.archivedProject === undefined || sourceBefore === undefined || !manifestsMatch(sourceBefore, await sourceManifest(options.archivedProject, deadline))) {
         fail('LIVE_WEB_SOURCE_MUTATED')
       }
       phase = 'workflow-evidence'
-      assertRealWorkflowEvidence(undefined)
+      assertRealWorkflowEvidence(await readWorkflowEvidence(path.join(runRoot, 'ui-evidence.json')), doctorModel)
     }
     await removeRunData(runRoot)
     await rm(runRoot, { recursive: true, force: true })
@@ -823,13 +947,13 @@ async function main() {
         durationMs: Date.now() - startedAt,
         phase,
         failureCode: stableLiveWebFailureCode(error),
+        sessionCleanup: sessionCleanupBlocked(),
       }).catch(() => {})
     }
     throw error
   } finally {
     if (web !== undefined) await stopOwnedProcess(web.child)
     if (profileDir !== undefined && isOwnProfile(profileDir)) await rm(profileDir, { recursive: true, force: true })
-    if (sessionsBefore !== undefined) await removeNewSessionData(sessionsBefore, path.join(dshHome, 'sessions')).catch(() => {})
   }
 }
 

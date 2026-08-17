@@ -1,4 +1,5 @@
 import { access, mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
+import { EventEmitter } from 'node:events'
 import path from 'node:path'
 import { deflateRawSync } from 'node:zlib'
 
@@ -15,11 +16,12 @@ import {
   createLiveWebProfileManifest,
   remainingLiveWebBudget,
   sourceManifest,
-  snapshotSessionTree,
-  removeNewSessionData,
+  sessionCleanupBlocked,
   parseLiveWebOptions,
   parseOfficialWebUrl,
   profileCompositionPreflightArgs,
+  resolveLiveDoctorModel,
+  stopOwnedProcess,
 } from '../../scripts/live-web.mjs'
 
 
@@ -179,13 +181,20 @@ test.describe('live Web runner safety boundary', () => {
     expect(() => assertRealWorkflowEvidence({ surfaceReady: true, refreshed: true })).toThrow('LIVE_WEB_WORKFLOW_EVIDENCE_BLOCKED')
   })
 
-  test('scans the full archived source while exposing only input, chat, and metadata to the blind task', async () => {
+  test('accepts only a Doctor live model that exactly matches the requested model', () => {
+    const doctorReport = { liveDeepSeek: { configured: true, model: 'deepseek-v4-flash', latencyMs: 1 } }
+    expect(resolveLiveDoctorModel(doctorReport, 'deepseek-v4-flash')).toBe('deepseek-v4-flash')
+    expect(() => resolveLiveDoctorModel(doctorReport, 'another-model')).toThrow('LIVE_WEB_DOCTOR_MODEL_MISMATCH')
+    expect(() => resolveLiveDoctorModel({}, 'deepseek-v4-flash')).toThrow('LIVE_WEB_DOCTOR_FAILED')
+  })
+
+  test('scans the full archived source while exposing only input, chat, and request text to the blind task', async () => {
     const archive = await temporaryArchive()
     await mkdir(path.join(archive, 'input'), { recursive: true })
     await mkdir(path.join(archive, 'work'), { recursive: true })
     await writeFile(path.join(archive, 'input', 'data.csv'), 'value\n1\n', 'utf8')
     await writeFile(path.join(archive, 'chat.md'), 'Summarise the supplied measurements.', 'utf8')
-    await writeFile(path.join(archive, 'task.json'), '{"title":"analysis"}', 'utf8')
+    await writeFile(path.join(archive, 'request.txt'), 'Create a concise quality summary.', 'utf8')
     await writeFile(path.join(archive, 'work', 'original-answer.md'), 'Do not expose this.', 'utf8')
 
     const inspected = await inspectArchivedProject(archive)
@@ -193,16 +202,52 @@ test.describe('live Web runner safety boundary', () => {
     expect(inspected.manifest.entries.map(entry => Object.keys(entry).sort())).toEqual([
       ['path', 'sha256', 'size'], ['path', 'sha256', 'size'], ['path', 'sha256', 'size'], ['path', 'sha256', 'size'],
     ])
-    expect(inspected.scope).toEqual(['chat.md', 'input', 'task.json'])
+    expect(inspected.scope).toEqual(['chat.md', 'input', 'request.txt'])
+    expect(inspected).not.toHaveProperty('metadata')
     expect(inspected.manifest.entries.some(entry => entry.path.startsWith('work/'))).toBe(true)
     const blindCopy = `${archive}-blind-copy`
     temporaryRoots.push(blindCopy)
     await copyBlindScope(archive, blindCopy, inspected.scope)
     await expect(access(path.join(blindCopy, 'input', 'data.csv'))).resolves.toBeUndefined()
     await expect(access(path.join(blindCopy, 'chat.md'))).resolves.toBeUndefined()
-    await expect(access(path.join(blindCopy, 'task.json'))).resolves.toBeUndefined()
+    await expect(access(path.join(blindCopy, 'request.txt'))).resolves.toBeUndefined()
+    await expect(access(path.join(blindCopy, 'task.json'))).rejects.toBeDefined()
+    await expect(access(path.join(blindCopy, 'metadata.json'))).rejects.toBeDefined()
     await expect(access(path.join(blindCopy, 'work', 'original-answer.md'))).rejects.toBeDefined()
     await expect(sourceManifest(archive)).resolves.toEqual(inspected.manifest)
+
+    for (const forbiddenName of ['task.json', 'metadata.json']) {
+      const forbiddenMetadata = await temporaryArchive()
+      await mkdir(path.join(forbiddenMetadata, 'input'), { recursive: true })
+      await writeFile(path.join(forbiddenMetadata, 'input', 'data.csv'), 'value\n1\n', 'utf8')
+      await writeFile(path.join(forbiddenMetadata, 'chat.md'), 'Describe the measurements.', 'utf8')
+      await writeFile(path.join(forbiddenMetadata, forbiddenName), '{"title":"analysis"}', 'utf8')
+      await expect(inspectArchivedProject(forbiddenMetadata)).rejects.toThrow('LIVE_WEB_SOURCE_METADATA_DENIED')
+    }
+  })
+
+  test('applies the shared deadline before source walking, Office inspection, and blind copying', async () => {
+    const archive = await temporaryArchive()
+    await mkdir(path.join(archive, 'input'), { recursive: true })
+    await writeFile(path.join(archive, 'input', 'data.csv'), 'value\n1\n', 'utf8')
+    await writeFile(path.join(archive, 'chat.md'), 'Describe the measurements.', 'utf8')
+    const expiredDeadline = Date.now() - 1
+
+    await expect(inspectArchivedProject(archive, expiredDeadline)).rejects.toThrow('LIVE_WEB_TOTAL_TIMEOUT')
+
+    const inspection = await inspectArchivedProject(archive)
+    const blindCopy = `${archive}-deadline-copy`
+    temporaryRoots.push(blindCopy)
+    const originalNow = Date.now
+    let calls = 0
+    Date.now = () => ++calls <= 10 ? 0 : 1_001
+    try {
+      await expect(copyBlindScope(archive, blindCopy, inspection.scope, 1_000))
+        .rejects.toThrow('LIVE_WEB_TOTAL_TIMEOUT')
+    } finally {
+      Date.now = originalNow
+    }
+    await expect(access(blindCopy)).rejects.toBeDefined()
   })
 
   test('rejects credentials and direct identifiers found in text or Office XML before copying', async () => {
@@ -217,6 +262,21 @@ test.describe('live Web runner safety boundary', () => {
     await writeFile(path.join(pii, 'input', 'notes.docx'), storedOfficeDocument('word/document.xml', '<w:t>contact@example.test</w:t>'))
     await expect(inspectArchivedProject(pii)).rejects.toThrow('LIVE_WEB_SOURCE_PII_SUSPECTED')
 
+    const officeRelationship = await temporaryArchive()
+    await mkdir(path.join(officeRelationship, 'input'), { recursive: true })
+    await writeFile(path.join(officeRelationship, 'input', 'notes.docx'), storedOfficeDocument(
+      'word/_rels/document.xml.rels',
+      '<Relationship Target="mailto:contact@example.test"/>',
+    ))
+    await expect(inspectArchivedProject(officeRelationship)).rejects.toThrow('LIVE_WEB_SOURCE_PII_SUSPECTED')
+
+    const genericCredential = await temporaryArchive()
+    await mkdir(path.join(genericCredential, 'input'), { recursive: true })
+    const genericName = ['service', 'token'].join('_')
+    const genericValue = ['opaque', 'fixture', 'value'].join('-')
+    await writeFile(path.join(genericCredential, 'input', 'config.txt'), `${genericName}=${genericValue}`, 'utf8')
+    await expect(inspectArchivedProject(genericCredential)).rejects.toThrow('LIVE_WEB_SOURCE_CREDENTIALS_DETECTED')
+
     const sensitivePath = await temporaryArchive()
     await mkdir(path.join(sensitivePath, 'input'), { recursive: true })
     await writeFile(path.join(sensitivePath, 'input', 'data.csv'), 'value\n1\n', 'utf8')
@@ -224,22 +284,49 @@ test.describe('live Web runner safety boundary', () => {
     await expect(inspectArchivedProject(sensitivePath)).rejects.toThrow('LIVE_WEB_SOURCE_PII_SUSPECTED')
   })
 
-  test('removes only session-tree files and empty directories created after the owned run begins', async () => {
+  test('does not delete any session data without an official evidence-to-root mapping', async () => {
     const root = await temporaryArchive()
     const sessions = path.join(root, 'sessions')
     await mkdir(path.join(sessions, 'existing', 'nested'), { recursive: true })
     await writeFile(path.join(sessions, 'existing', 'nested', 'keep.jsonl'), '{}\n', 'utf8')
-    const before = await snapshotSessionTree(sessions)
 
     await mkdir(path.join(sessions, 'owned', 'attachments'), { recursive: true })
     await writeFile(path.join(sessions, 'owned', 'session.jsonl'), '{}\n', 'utf8')
     await writeFile(path.join(sessions, 'owned', 'attachments', 'payload.bin'), 'owned', 'utf8')
-    await writeFile(path.join(sessions, 'existing', 'created-during-run.bin'), 'owned', 'utf8')
-    await removeNewSessionData(before, sessions)
+    await mkdir(path.join(sessions, 'foreign', 'attachments'), { recursive: true })
+    await writeFile(path.join(sessions, 'foreign', 'session.jsonl'), '{}\n', 'utf8')
+    await writeFile(path.join(sessions, 'foreign', 'attachments', 'payload.bin'), 'foreign', 'utf8')
 
     await expect(access(path.join(sessions, 'existing', 'nested', 'keep.jsonl'))).resolves.toBeUndefined()
-    await expect(access(path.join(sessions, 'existing', 'created-during-run.bin'))).rejects.toBeDefined()
-    await expect(access(path.join(sessions, 'owned'))).rejects.toBeDefined()
+    await expect(access(path.join(sessions, 'owned', 'session.jsonl'))).resolves.toBeUndefined()
+    await expect(access(path.join(sessions, 'foreign', 'session.jsonl'))).resolves.toBeUndefined()
+    expect(sessionCleanupBlocked()).toEqual({
+      outcome: 'blocked', code: 'LIVE_WEB_SESSION_CLEANUP_BLOCKED',
+    })
+  })
+
+  test('waits for the owned Web child close event and reports cleanup timeout instead of silently succeeding', async () => {
+    const closed = Object.assign(new EventEmitter(), {
+      exitCode: null as number | null,
+      killed: false,
+      kill() {
+        this.killed = true
+        setTimeout(() => {
+          this.exitCode = 0
+          this.emit('close', 0)
+        }, 1)
+        return true
+      },
+    })
+    await expect(stopOwnedProcess(closed, 100)).resolves.toBeUndefined()
+    expect(closed.killed).toBe(true)
+
+    const stalled = Object.assign(new EventEmitter(), {
+      exitCode: null as number | null,
+      killed: false,
+      kill() { this.killed = true; return true },
+    })
+    await expect(stopOwnedProcess(stalled, 1)).rejects.toThrow('LIVE_WEB_OWNED_PROCESS_CLEANUP_FAILED')
   })
 })
 

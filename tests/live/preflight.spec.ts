@@ -130,4 +130,30 @@ describe('live DeepSeek preflight', () => {
       rmSync(fixtureRoot, { recursive: true, force: true })
     }
   })
+
+  test('secret scanner catches non-placeholder password/token/secret assignments', () => {
+    const fixtureRoot = path.resolve('try', 'secret-scan-generic-test')
+    const fixture = path.join(fixtureRoot, 'assignment.log')
+    const assignmentName = ['SERVICE', 'TOKEN'].join('_')
+    const unsafeValue = ['opaque', 'runtime', 'value'].join('-')
+    mkdirSync(fixtureRoot, { recursive: true })
+    writeFileSync(fixture, `${assignmentName}=${unsafeValue}\n`, 'utf8')
+    try {
+      const unsafe = spawnSync(process.execPath, [path.resolve('scripts/assert-no-secret-leak.mjs')], {
+        encoding: 'utf8',
+        env: { ...process.env, DEEPSEEK_API_KEY: '', SECRET_SCAN_SENTINEL: '' },
+      })
+      expect(`${unsafe.stdout}${unsafe.stderr}`).toContain('generic-secret-assignment')
+      expect(unsafe.status).toBe(1)
+
+      writeFileSync(fixture, `${assignmentName}=placeholder\n`, 'utf8')
+      const placeholder = spawnSync(process.execPath, [path.resolve('scripts/assert-no-secret-leak.mjs')], {
+        encoding: 'utf8',
+        env: { ...process.env, DEEPSEEK_API_KEY: '', SECRET_SCAN_SENTINEL: '' },
+      })
+      expect(placeholder.status, `${placeholder.stdout}${placeholder.stderr}`).toBe(0)
+    } finally {
+      rmSync(fixtureRoot, { recursive: true, force: true })
+    }
+  })
 })

@@ -70,6 +70,18 @@ const patternRules = [
   { name: 'provider-key-prefix', pattern: /(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{20,}/u },
 ]
 const findings = []
+const genericAssignment = /(?:^|[^A-Za-z0-9])(?:[A-Z][A-Z0-9]*_)?(?:PASSWORD|TOKEN|SECRET)\s*[:=]\s*["']?([^\s"'`,;#]{8,})/gu
+const genericPlaceholderParts = ['example', 'placeholder', 'sentinel', 'test', 'change', 'fixture', 'mock', 'fake', 'dummy', 'sample']
+
+
+function hasGenericSecretAssignment(text) {
+  for (const match of text.matchAll(genericAssignment)) {
+    const candidate = match[1].toLowerCase()
+    if (!candidate.startsWith('$') && !candidate.startsWith('<')
+      && !genericPlaceholderParts.some(part => candidate.includes(part))) return true
+  }
+  return false
+}
 
 
 for (const file of [...files].sort()) {
@@ -88,6 +100,7 @@ for (const file of [...files].sort()) {
   }
   const matched = patternRules.find(rule => rule.pattern.test(text))
   if (matched !== undefined) findings.push({ file, rule: matched.name })
+  else if (hasGenericSecretAssignment(text)) findings.push({ file, rule: 'generic-secret-assignment' })
 }
 
 
