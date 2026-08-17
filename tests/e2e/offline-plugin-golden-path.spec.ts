@@ -129,7 +129,7 @@ describe('offline DSH plugin golden path', () => {
     const context = createFakeProfileContext()
     context.dataAnalysis.workspaceRoot = workspaceRoot
     context.dataAnalysis.pythonCommand = path.resolve('.venv', 'Scripts', 'python.exe')
-    const dispose = await apply(context)
+    const dispose = await apply(context, context.dataAnalysis)
     expect(context.systemPrompt.sections.map(section => section.name)).toContain('data-analysis:workflow')
     expect(context.tools.catalog.map(tool => tool.name)).toEqual(['worker_run', 'scraping_run', 'delivery_publish'])
     expect(context.handlers.get('tools/pre-execute')).toHaveLength(1)

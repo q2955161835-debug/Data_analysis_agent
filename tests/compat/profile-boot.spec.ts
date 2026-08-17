@@ -12,7 +12,7 @@ describe('compatibility Profile offline boot', () => {
     const context = createFakeProfileContext()
 
     expect(composeOfflineSurface('headless')).toHaveLength(3)
-    const dispose = await apply(context)
+    const dispose = await apply(context, context.dataAnalysis)
     expect(context.systemPrompt.sections.map(section => section.name)).toContain('data-analysis:workflow')
     expect(fetchSpy).not.toHaveBeenCalled()
 

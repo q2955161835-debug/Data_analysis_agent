@@ -15,7 +15,7 @@ describe('official Headless surface offline smoke', () => {
     expect(names).toContain('@data-analysis-agent/profile')
 
     const context = createFakeProfileContext()
-    await apply(context)
+    await apply(context, context.dataAnalysis)
     expect(context.systemPrompt.sections[0]?.text).toContain('多任务数据分析工作流')
     expect(context.handlers.get('tools/result')).toHaveLength(2)
     expect(fetchSpy).not.toHaveBeenCalled()

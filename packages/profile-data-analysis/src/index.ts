@@ -52,8 +52,8 @@ function configuredString(source: UnknownRecord | undefined, key: string, enviro
 }
 
 
-function runtimeConfiguration(context: unknown): ProfileRuntimeConfiguration {
-  const configured = record(record(context)?.dataAnalysis)
+function runtimeConfiguration(configuration: unknown): ProfileRuntimeConfiguration {
+  const configured = record(configuration)
   const workspaceRootValue = configuredString(configured, 'workspaceRoot', process.env.DA_WORKSPACE_ROOT)
   if (workspaceRootValue === undefined || !path.isAbsolute(workspaceRootValue)) {
     throw new Error('PROFILE_WORKSPACE_ROOT_REQUIRED: configure an absolute DA_WORKSPACE_ROOT')
@@ -94,7 +94,7 @@ async function workflowState(taskRootFor: (taskId: string) => string, taskId: st
 }
 
 
-export async function apply(context: unknown): Promise<Disposer> {
+export async function apply(context: unknown, configuration: unknown = {}): Promise<Disposer> {
   const bridge = createHarnessBridge(context)
   requireHarnessCapabilities(bridge.capabilities, [
     'approvals',
@@ -103,12 +103,12 @@ export async function apply(context: unknown): Promise<Disposer> {
     'sessionEvents',
     'skills',
   ])
-  const configuration = runtimeConfiguration(context)
-  const taskRootFor = taskBoundary(configuration)
+  const runtime = runtimeConfiguration(configuration)
+  const taskRootFor = taskBoundary(runtime)
   const getState = (taskId: string) => workflowState(taskRootFor, taskId)
   const executeWorker = createSubprocessWorkerExecutor({
-    command: configuration.pythonCommand,
-    pythonModuleRoot: path.join(configuration.projectRoot, 'python'),
+    command: runtime.pythonCommand,
+    pythonModuleRoot: path.join(runtime.projectRoot, 'python'),
     taskRootFor,
   })
   const disposers: Disposer[] = []
@@ -116,9 +116,9 @@ export async function apply(context: unknown): Promise<Disposer> {
     disposers.push(addPromptSection(context))
     disposers.push(installWorkspaceHarnessPolicyPlugin(bridge, { taskRootFor, getState }))
     const installedSkills = installSkillsRuntimePlugin(bridge, {
-      cwd: configuration.projectRoot,
-      coreRoot: path.join(configuration.projectRoot, 'skills', 'core'),
-      provenancePath: path.join(configuration.projectRoot, 'skills', 'core', 'provenance.json'),
+      cwd: runtime.projectRoot,
+      coreRoot: path.join(runtime.projectRoot, 'skills', 'core'),
+      provenancePath: path.join(runtime.projectRoot, 'skills', 'core', 'provenance.json'),
       taskRootFor,
       availableTools: [
         'worker_run', 'scraping_run', 'delivery_publish',

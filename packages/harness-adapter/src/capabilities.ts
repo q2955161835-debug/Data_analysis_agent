@@ -31,6 +31,13 @@ function record(value: unknown): Record<string, unknown> | undefined {
 }
 
 
+function injectedValue(context: Record<string, unknown>, name: string): unknown {
+  const injected = record(record(context.fiber)?.inject)
+  if (injected !== undefined && !Object.hasOwn(injected, name)) return undefined
+  return context[name]
+}
+
+
 function method(value: unknown, name: string): boolean {
   return typeof record(value)?.[name] === 'function'
 }
@@ -38,13 +45,13 @@ function method(value: unknown, name: string): boolean {
 
 export function detectHarnessCapabilities(context: unknown): HarnessCapabilities {
   const ctx = record(context) ?? {}
-  const tools = record(ctx.tools)
-  const sessions = record(ctx.sessions)
-  const skills = record(ctx.skills)
-  const approval = record(ctx.approval)
-  const profile = record(ctx.profile)
+  const tools = record(injectedValue(ctx, 'tools'))
+  const sessions = record(injectedValue(ctx, 'sessions'))
+  const skills = record(injectedValue(ctx, 'skills'))
+  const approval = record(injectedValue(ctx, 'approval'))
+  const profile = record(injectedValue(ctx, 'profile'))
   const hasEvents = typeof ctx.on === 'function'
-  const version = [ctx.harnessVersion, ctx.version, record(ctx.meta)?.version]
+  const version = [injectedValue(ctx, 'harnessVersion'), injectedValue(ctx, 'version'), record(injectedValue(ctx, 'meta'))?.version]
     .find((candidate): candidate is string => typeof candidate === 'string' && candidate.length > 0) ?? 'unknown'
 
   return {
@@ -57,8 +64,8 @@ export function detectHarnessCapabilities(context: unknown): HarnessCapabilities
     approvals: method(approval, 'request'),
     skills: method(skills, 'list') && method(skills, 'get'),
     monotonicToolGuard: method(tools, 'guard'),
-    sandbox: record(ctx.sandbox) !== undefined,
-    structuredWorkflow: record(ctx.workflows) !== undefined || record(ctx.structuredWorkflow) !== undefined,
+    sandbox: record(injectedValue(ctx, 'sandbox')) !== undefined,
+    structuredWorkflow: record(injectedValue(ctx, 'workflows')) !== undefined || record(injectedValue(ctx, 'structuredWorkflow')) !== undefined,
   }
 }
 

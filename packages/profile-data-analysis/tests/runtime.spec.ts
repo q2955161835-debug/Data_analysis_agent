@@ -9,7 +9,7 @@ import { createFakeProfileContext } from './offline-fixture.js'
 describe('Data Analysis Profile runtime assembly', () => {
   test('mounts real guards, policy, tools, workflow state, and runtime observers', async () => {
     const context = createFakeProfileContext()
-    const dispose = await apply(context)
+    const dispose = await apply(context, context.dataAnalysis)
 
     expect(context.tools.catalog.map(tool => tool.name)).toEqual([
       'worker_run', 'scraping_run', 'delivery_publish',
@@ -47,8 +47,28 @@ describe('Data Analysis Profile runtime assembly', () => {
     vi.stubEnv('DA_WORKSPACE_ROOT', '')
     const context = createFakeProfileContext()
     context.dataAnalysis.workspaceRoot = ''
-    await expect(apply(context)).rejects.toThrow('PROFILE_WORKSPACE_ROOT_REQUIRED')
+    await expect(apply(context, context.dataAnalysis)).rejects.toThrow('PROFILE_WORKSPACE_ROOT_REQUIRED')
     vi.unstubAllEnvs()
+  })
+
+  test('uses its plugin config without reading an undeclared dataAnalysis Cordis service', async () => {
+    const source = Object.assign(createFakeProfileContext(), {
+      fiber: { inject: { systemPrompt: {}, tools: {}, sessions: {}, skills: {}, approval: {} } },
+    }) as Record<string, unknown>
+    const injected = new Set(['fiber', 'systemPrompt', 'tools', 'sessions', 'skills', 'approval', 'on'])
+    const context = new Proxy(source, {
+      get(target, property, receiver) {
+        if (typeof property === 'string' && !injected.has(property)) {
+          throw new Error(`cannot get property "${property}" without inject`)
+        }
+        return Reflect.get(target, property, receiver)
+      },
+    })
+    const configuration = (source.dataAnalysis as Record<string, unknown>)
+
+    const dispose = await apply(context, configuration)
+
+    dispose()
   })
 
 })

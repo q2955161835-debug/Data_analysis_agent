@@ -21,7 +21,7 @@ describe('official Web surface offline smoke', () => {
     const replay = readFileSync(path.resolve('tests/fixtures/harness/fake-provider.jsonl'), 'utf8').trim()
     expect(JSON.parse(replay)).toHaveProperty('response')
     const context = createFakeProfileContext()
-    await apply(context)
+    await apply(context, context.dataAnalysis)
     expect(context.systemPrompt.sections.map(section => section.name)).toContain('data-analysis:workflow')
     expect(context.handlers.get('session/event')).toHaveLength(1)
     context.emit('session/event', { id: 'offline-session' }, { type: 'turn/end' })

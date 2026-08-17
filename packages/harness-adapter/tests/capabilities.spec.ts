@@ -40,6 +40,35 @@ describe('harness capability detection', () => {
       }),
     )
   })
+
+  test('does not read optional Cordis services that the calling plugin did not inject', () => {
+    const source = Object.assign(createFakeContext(), {
+      fiber: { inject: { tools: {}, sessions: {}, skills: {}, approval: {} } },
+    }) as Record<string, unknown>
+    const injected = new Set(['tools', 'sessions', 'skills', 'approval', 'on', 'fiber'])
+    const context = new Proxy(source, {
+      get(target, property, receiver) {
+        if (typeof property === 'string' && !injected.has(property)) {
+          throw new Error(`cannot get property "${property}" without inject`)
+        }
+        return Reflect.get(target, property, receiver)
+      },
+    })
+
+    expect(detectHarnessCapabilities(context)).toEqual({
+      version: 'unknown',
+      profileBundles: false,
+      toolsPreExecute: true,
+      toolsResult: true,
+      sessionEvents: true,
+      sessionFork: true,
+      approvals: true,
+      skills: true,
+      monotonicToolGuard: true,
+      sandbox: false,
+      structuredWorkflow: false,
+    })
+  })
 })
 
 
