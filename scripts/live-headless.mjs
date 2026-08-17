@@ -15,6 +15,7 @@ const PROFILE_IDENTITY = '@data-analysis-agent/live-headless-profile'
 const DEFAULT_MAX_MODEL_CALLS = 4
 const DEFAULT_MAX_TOKENS = 1024
 const DEFAULT_TIMEOUT_MS = 180_000
+const PROCESS_TREE_CLEANUP_TIMEOUT_MS = 5_000
 const WORKER_TIMEOUT_SECONDS = 90
 const WORKER_MAX_OUTPUT_BYTES = 2_000_000
 const PROJECT_PACKAGES = [
@@ -169,9 +170,83 @@ export function createPnpmEnvironment(source = process.env) {
   return environment
 }
 
-async function runCommand(command, args, { cwd, env, timeoutMs, shell = false }) {
+function processExited(child) {
+  return child.exitCode != null || child.signalCode != null
+}
+
+function waitForProcessClose(child, timeoutMs) {
+  if (processExited(child)) return Promise.resolve(true)
+  return new Promise(resolve => {
+    let settled = false
+    const finish = closed => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      child.removeListener('close', onClose)
+      resolve(closed)
+    }
+    const onClose = () => finish(true)
+    const timer = setTimeout(() => finish(false), timeoutMs)
+    child.once('close', onClose)
+  })
+}
+
+function runWindowsTreeKill(pid, timeoutMs) {
+  return new Promise(resolve => {
+    let settled = false
+    const finish = succeeded => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      resolve(succeeded)
+    }
+    let killer
+    try {
+      killer = spawn('taskkill.exe', ['/PID', String(pid), '/T', '/F'], {
+        shell: false,
+        stdio: 'ignore',
+        windowsHide: true,
+      })
+    } catch {
+      resolve(false)
+      return
+    }
+    const timer = setTimeout(() => {
+      try { killer.kill() } catch {}
+      finish(false)
+    }, timeoutMs)
+    killer.once('error', () => finish(false))
+    killer.once('close', code => finish(code === 0))
+  })
+}
+
+export async function stopOwnedProcessTree(child, timeoutMs = PROCESS_TREE_CLEANUP_TIMEOUT_MS) {
+  if (child === undefined || child === null || typeof child.once !== 'function'
+    || !Number.isSafeInteger(child.pid) || child.pid < 1
+    || !Number.isSafeInteger(timeoutMs) || timeoutMs < 1) {
+    fail('LIVE_HEADLESS_OWNED_PROCESS_CLEANUP_FAILED')
+  }
+  if (processExited(child)) return
+  const deadline = Date.now() + timeoutMs
+  if (process.platform === 'win32') {
+    const killed = await runWindowsTreeKill(child.pid, Math.max(1, Math.floor(timeoutMs * 0.8)))
+    const closed = await waitForProcessClose(child, Math.max(1, deadline - Date.now()))
+    if (!closed || (!killed && !processExited(child))) fail('LIVE_HEADLESS_OWNED_PROCESS_CLEANUP_FAILED')
+    return
+  }
+  try { process.kill(-child.pid, 'SIGTERM') } catch (error) {
+    if (error?.code !== 'ESRCH') fail('LIVE_HEADLESS_OWNED_PROCESS_CLEANUP_FAILED')
+  }
+  if (await waitForProcessClose(child, Math.max(1, Math.floor((deadline - Date.now()) / 2)))) return
+  try { process.kill(-child.pid, 'SIGKILL') } catch (error) {
+    if (error?.code !== 'ESRCH') fail('LIVE_HEADLESS_OWNED_PROCESS_CLEANUP_FAILED')
+  }
+  if (!await waitForProcessClose(child, Math.max(1, deadline - Date.now()))) fail('LIVE_HEADLESS_OWNED_PROCESS_CLEANUP_FAILED')
+}
+
+export async function runCommand(command, args, { cwd, env, timeoutMs, shell = false }) {
   return new Promise((resolve, reject) => {
-    let timedOut = false
+    let timedOut = false; let settled = false
     const captureStderr = command === process.execPath
     const stderr = []
     let stderrBytes = 0
@@ -181,6 +256,7 @@ async function runCommand(command, args, { cwd, env, timeoutMs, shell = false })
       shell,
       stdio: captureStderr ? ['ignore', 'ignore', 'pipe'] : 'ignore',
       windowsHide: true,
+      detached: process.platform !== 'win32',
     })
     child.stderr?.on('data', chunk => {
       if (stderrBytes >= 8192) return
@@ -188,11 +264,20 @@ async function runCommand(command, args, { cwd, env, timeoutMs, shell = false })
       stderr.push(bytes.subarray(0, 8192 - stderrBytes))
       stderrBytes += bytes.length
     })
-    const timer = setTimeout(() => { timedOut = true; child.kill() }, timeoutMs)
-    child.once('error', () => { clearTimeout(timer); reject(new Error('LIVE_HEADLESS_COMMAND_START_FAILED')) })
-    child.once('close', code => {
+    const finish = (error, result) => {
+      if (settled) return
+      settled = true
       clearTimeout(timer)
-      resolve({ code: code ?? 1, timedOut, stderr: Buffer.concat(stderr).toString('utf8') })
+      if (error === undefined) resolve(result)
+      else reject(error)
+    }
+    const timer = setTimeout(() => {
+      timedOut = true
+      stopOwnedProcessTree(child).catch(() => finish(new Error('LIVE_HEADLESS_OWNED_PROCESS_CLEANUP_FAILED')))
+    }, timeoutMs)
+    child.once('error', () => finish(new Error('LIVE_HEADLESS_COMMAND_START_FAILED')))
+    child.once('close', code => {
+      finish(undefined, { code: code ?? 1, timedOut, stderr: Buffer.concat(stderr).toString('utf8') })
     })
   })
 }
@@ -389,35 +474,92 @@ export function failureSessionEvidence(summary) {
 }
 
 function summarizeSession(events, sessionFile) {
-  const eventTypes = new Set(); let workerCalls = 0; let toolResults = 0; let approvalsAsked = 0; let approvalsDecided = 0; let assistantMessages = 0; let turns = 0
+  const eventTypes = new Set(); let workerCalls = 0; let toolCalls = 0; let toolResults = 0; let approvalsAsked = 0; let approvalsDecided = 0; let assistantMessages = 0; let turns = 0; let requestHeaders = 0
   const usage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0 }
   const models = new Set()
+  const workerCallIds = []; const toolResultCallIds = []; const askedById = new Map(); const decidedById = new Map()
+  let assistantModelMessages = 0; let requestRoutesExact = true; let duplicateCorrelation = false
   for (const event of events) {
     if (typeof event?.type !== 'string') continue
     eventTypes.add(event.type); const data = record(event.data)
     if (event.type === 'turn/start') turns += 1
-    if (event.type === 'tool/call' && data?.name === 'worker_run') workerCalls += 1
-    if (event.type === 'tool/result') toolResults += 1
-    if (event.type === 'approval/asked') approvalsAsked += 1
-    if (event.type === 'approval/decided') approvalsDecided += 1
+    if (event.type === 'tool/call') {
+      toolCalls += 1
+      if (data?.name === 'worker_run') {
+        workerCalls += 1
+        if (typeof data.callId === 'string') workerCallIds.push(data.callId)
+      }
+    }
+    if (event.type === 'tool/result') {
+      toolResults += 1
+      const message = record(data?.message); const source = record(message?.source)
+      if (typeof source?.callId === 'string') toolResultCallIds.push(source.callId)
+    }
+    if (event.type === 'approval/asked') {
+      approvalsAsked += 1
+      if (typeof data?.id === 'string') {
+        if (askedById.has(data.id)) duplicateCorrelation = true
+        askedById.set(data.id, { toolName: data.toolName, callId: data.callId })
+      }
+    }
+    if (event.type === 'approval/decided') {
+      approvalsDecided += 1
+      if (typeof data?.id === 'string') {
+        if (decidedById.has(data.id)) duplicateCorrelation = true
+        decidedById.set(data.id, data.outcome)
+      }
+    }
+    if (event.type === 'request/header') {
+      requestHeaders += 1
+      const header = record(data?.header); const config = record(header?.config)
+      if (config?.provider !== 'deepseek-official' || config?.model !== 'deepseek-v4-flash') requestRoutesExact = false
+    }
     if (event.type === 'assistant/message') {
       assistantMessages += 1
       const message = record(data?.message); const source = record(message?.source)
-      if (typeof source?.provider === 'string' && typeof source?.model === 'string') models.add(`${source.provider}/${source.model}`)
+      if (typeof source?.provider === 'string' && typeof source?.model === 'string') {
+        assistantModelMessages += 1
+        models.add(`${source.provider}/${source.model}`)
+      }
       const eventUsage = record(data?.usage)
       for (const key of Object.keys(usage)) usage[key] += numberValue(eventUsage?.[key])
     }
   }
+  const workerIds = new Set(workerCallIds); const resultIds = new Set(toolResultCallIds)
+  const askedIds = new Set(askedById.keys()); const decidedIds = new Set(decidedById.keys())
+  const sameSet = (left, right) => left.size === right.size && [...left].every(value => right.has(value))
+  const exactCallEvidence = !duplicateCorrelation
+    && toolCalls === 2 && workerCalls === 2 && workerCallIds.length === 2 && workerIds.size === 2
+    && toolResults === 2 && toolResultCallIds.length === 2 && resultIds.size === 2 && sameSet(workerIds, resultIds)
+    && approvalsAsked === 2 && askedIds.size === 2
+    && [...askedById.values()].every(asked => asked.toolName === 'worker_run' && typeof asked.callId === 'string' && workerIds.has(asked.callId))
+    && approvalsDecided === 2 && decidedIds.size === 2 && sameSet(askedIds, decidedIds)
+    && [...decidedById.values()].every(outcome => outcome === 'allowed-once')
+  const exactModelEvidence = requestHeaders > 0 && requestRoutesExact
+    && assistantMessages > 0 && assistantModelMessages === assistantMessages
+    && models.size === 1 && models.has('deepseek-official/deepseek-v4-flash')
   const artifactName = path.basename(sessionFile)
   const sessionId = artifactName === 'session.jsonl' || artifactName === 'session.jsonl.zstd'
     ? path.basename(path.dirname(sessionFile))
     : artifactName.replace(/\.jsonl(?:\.zstd)?$/u, '')
-  return { sessionId, eventTypes: [...eventTypes].sort(), workerCalls, toolResults, approvalsAsked, approvalsDecided, assistantMessages, turns, models: [...models].sort(), tokenUsage: usage }
+  return { sessionId, eventTypes: [...eventTypes].sort(), workerCalls, toolCalls, toolResults, approvalsAsked, approvalsDecided, assistantMessages, turns, requestHeaders, exactCallEvidence, exactModelEvidence, models: [...models].sort(), tokenUsage: usage }
 }
 
-async function sessionArtifactText(sessionFile, sessionsRoot) {
-  if (sessionFile.endsWith('.jsonl')) return readFile(sessionFile, 'utf8')
-  if (!sessionFile.endsWith('.jsonl.zstd')) fail('LIVE_HEADLESS_SESSION_DECODE_FAILED')
+function sessionIdFromArtifact(sessionFile) {
+  const artifactName = path.basename(sessionFile)
+  return artifactName === 'session.jsonl' || artifactName === 'session.jsonl.zstd'
+    ? path.basename(path.dirname(sessionFile))
+    : artifactName.replace(/\.jsonl(?:\.zstd)?$/u, '')
+}
+
+function sameFilesystemPath(left, right) {
+  const normalized = value => process.platform === 'win32' ? path.resolve(value).toLowerCase() : path.resolve(value)
+  return normalized(left) === normalized(right)
+}
+
+async function sessionArtifact(sessionFile, sessionsRoot) {
+  const compression = sessionFile.endsWith('.jsonl.zstd') ? 'zstd' : sessionFile.endsWith('.jsonl') ? 'none' : undefined
+  if (compression === undefined) fail('LIVE_HEADLESS_SESSION_DECODE_FAILED')
   const require = createRequire(import.meta.url)
   const baseRequire = createRequire(require.resolve('@deepseek-ai/dsh-base/package.json'))
   const [{ Context }, { SessionId, SessionStore }, persistence] = await Promise.all([
@@ -427,20 +569,38 @@ async function sessionArtifactText(sessionFile, sessionsRoot) {
   ])
   const context = new Context()
   new SessionStore(context)
-  const backend = new persistence.JsonlSessionPersistence(context, { root: sessionsRoot, compression: 'zstd' })
-  const artifact = await backend.readRaw(SessionId(path.basename(path.dirname(sessionFile))))
+  const backend = new persistence.JsonlSessionPersistence(context, { root: sessionsRoot, compression })
+  const id = sessionIdFromArtifact(sessionFile)
+  const artifact = await backend.readRaw(SessionId(id))
   if (artifact === undefined) fail('LIVE_HEADLESS_SESSION_DECODE_FAILED')
-  return artifact.content
+  const located = backend.locate(artifact.meta)
+  if (artifact.meta.id !== id || !sameFilesystemPath(located.path, sessionFile)) fail('LIVE_HEADLESS_SESSION_DECODE_FAILED')
+  return artifact
 }
 
-export async function readNewSession(before, sessionsRoot) {
+export async function readNewSession(before, sessionsRoot, expectedTaskRoot, startedAt, endedAt = Date.now()) {
+  if (!(before instanceof Set) || typeof expectedTaskRoot !== 'string' || !path.isAbsolute(expectedTaskRoot)
+    || !Number.isSafeInteger(startedAt) || !Number.isSafeInteger(endedAt) || endedAt < startedAt) {
+    fail('LIVE_HEADLESS_SESSION_EVIDENCE_MISSING')
+  }
   const after = await sessionPaths(sessionsRoot)
   const created = [...after].filter(filename => !before.has(filename))
-  if (created.length !== 1) fail('LIVE_HEADLESS_SESSION_EVIDENCE_MISSING')
+  const candidates = []
+  for (const sessionFile of created) {
+    try {
+      const artifact = await sessionArtifact(sessionFile, sessionsRoot)
+      if (artifact.meta.cwd !== undefined && sameFilesystemPath(artifact.meta.cwd, expectedTaskRoot)
+        && artifact.meta.createdAt >= startedAt && artifact.meta.createdAt <= endedAt) {
+        candidates.push({ artifact, sessionFile })
+      }
+    } catch {}
+  }
+  if (candidates.length !== 1) fail('LIVE_HEADLESS_SESSION_EVIDENCE_MISSING')
   const { decodeStorageRecord } = await import('@deepseek-ai/dsh-session')
-  const lines = (await sessionArtifactText(created[0], sessionsRoot)).split('\n').filter(Boolean); const events = []
+  const [{ artifact, sessionFile }] = candidates
+  const lines = artifact.content.split('\n').filter(Boolean); const events = []
   try { for (const line of lines) events.push(...decodeStorageRecord(JSON.parse(line))) } catch { fail('LIVE_HEADLESS_SESSION_DECODE_FAILED') }
-  return { summary: summarizeSession(events, created[0]), sessionFile: created[0] }
+  return { summary: summarizeSession(events, sessionFile), sessionFile }
 }
 
 async function workflowEvidence(taskId, taskRoot) {
@@ -461,12 +621,13 @@ async function workflowEvidence(taskId, taskRoot) {
 }
 
 export function assertSessionEvidence(summary) {
-  const required = ['turn/start', 'turn/end', 'assistant/message', 'tool/call', 'tool/result', 'approval/asked', 'approval/decided']
+  const required = ['turn/start', 'turn/end', 'assistant/message', 'tool/call', 'tool/result', 'approval/asked', 'approval/decided', 'request/header']
   if (required.some(type => !summary.eventTypes.includes(type))) fail('LIVE_HEADLESS_SESSION_EVIDENCE_MISSING')
-  if (summary.workerCalls !== 2 || summary.toolResults !== 2 || summary.approvalsAsked !== 2 || summary.approvalsDecided !== 2) {
+  if (summary.workerCalls !== 2 || summary.toolCalls !== 2 || summary.toolResults !== 2 || summary.approvalsAsked !== 2 || summary.approvalsDecided !== 2
+    || summary.exactCallEvidence !== true) {
     fail('LIVE_HEADLESS_SESSION_EVIDENCE_MISSING')
   }
-  if (!summary.models.includes('deepseek-official/deepseek-v4-flash')) fail('LIVE_HEADLESS_MODEL_EVIDENCE_MISSING')
+  if (summary.exactModelEvidence !== true || summary.models.length !== 1 || summary.models[0] !== 'deepseek-official/deepseek-v4-flash') fail('LIVE_HEADLESS_MODEL_EVIDENCE_MISSING')
 }
 
 export function classifyDshFailure(stderr) {
@@ -598,10 +759,10 @@ async function main() {
   const startedAt = Date.now()
   const deadline = createLiveDeadline(startedAt, options.timeoutMs)
   const configuredDshHome = path.resolve(process.env.DSH_HOME); const runRoot = path.join(PROJECT_ROOT, 'try', 'live-headless', safeRunId())
-  const dshHome = configuredDshHome; let before = new Set()
+  const dshHome = configuredDshHome; let before = new Set(); let task
   await mkdir(path.dirname(runRoot), { recursive: true }); await mkdir(runRoot, { recursive: false }); let profileDir; let phase = 'tarball-build'
   try {
-    const artifacts = await buildTarballs(runRoot, deadline); phase = 'task-prepare'; const task = await prepareTask(runRoot)
+    const artifacts = await buildTarballs(runRoot, deadline); phase = 'task-prepare'; task = await prepareTask(runRoot)
     before = await sessionPaths(path.join(dshHome, 'sessions'))
     phase = 'profile-install'; profileDir = await installProfile(dshHome, artifacts, runRoot, deadline)
     phase = 'profile-composition-preflight'
@@ -609,12 +770,12 @@ async function main() {
     phase = 'headless-task'
     await runHeadless(profileDir, dshHome, task, options, deadline)
     phase = 'evidence-readback'
-    const session = await readNewSession(before, path.join(dshHome, 'sessions')); const workflow = await workflowEvidence(task.taskId, task.taskRoot)
+    const session = await readNewSession(before, path.join(dshHome, 'sessions'), task.taskRoot, startedAt); const workflow = await workflowEvidence(task.taskId, task.taskRoot)
     assertSessionEvidence(session.summary)
     const report = { schemaVersion: '1.0', outcome: 'passed', profile: PROFILE_NAME, model: 'deepseek-official/deepseek-v4-flash', limits: options, durationMs: Date.now() - startedAt, session: session.summary, workflow, deferred: ['LIVE_HEADLESS_REJECT_THEN_NEW_REQUEST_ID_RECOVERY_DEFERRED_TO_TASK5'] }
     await writeReport(runRoot, report); process.stdout.write(`${JSON.stringify(report)}\n`)
   } catch (error) {
-    const failureSession = await readNewSession(before, path.join(dshHome, 'sessions'))
+    const failureSession = task === undefined ? undefined : await readNewSession(before, path.join(dshHome, 'sessions'), task.taskRoot, startedAt)
       .then(result => failureSessionEvidence(result.summary))
       .catch(() => undefined)
     await writeReport(runRoot, {

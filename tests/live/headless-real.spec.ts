@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { zstdCompressSync } from 'node:zlib'
@@ -23,9 +23,28 @@ import {
   parseLiveHeadlessOptions,
   readNewSession,
   remainingLiveBudget,
+  runCommand,
   stableLiveFailureCode,
   workerCallDigest,
 } from '../../scripts/live-headless.mjs'
+
+function harnessProjectKey(cwd: string): string {
+  let readable = ''
+  let separatorRun = false
+  for (const ch of cwd) {
+    if (ch === '/' || ch === '\\' || ch === ':') {
+      if (!separatorRun) readable += '-'
+      separatorRun = true
+    } else if (ch !== '~' && /^[A-Za-z0-9._-]$/u.test(ch)) {
+      readable += ch
+      separatorRun = false
+    } else {
+      readable += `~${ch.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')}`
+      separatorRun = false
+    }
+  }
+  return `--${(readable.replace(/^-+/u, '') || 'root').slice(0, 251)}--`
+}
 
 
 describe('live Headless runner safety boundary', () => {
@@ -89,6 +108,40 @@ describe('live Headless runner safety boundary', () => {
     expect(() => remainingLiveBudget(deadline, 1_900, 500)).toThrow('LIVE_HEADLESS_TOTAL_TIMEOUT')
   })
 
+  test('terminates the complete owned process tree when a Headless command times out', async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'live-headless-process-tree-'))
+    const pidFile = path.join(root, 'grandchild.pid')
+    let grandchildPid: number | undefined
+    const processExists = (pid: number) => {
+      try { process.kill(pid, 0); return true } catch { return false }
+    }
+    try {
+      const source = [
+        "const { spawn } = require('node:child_process')",
+        "const { writeFileSync } = require('node:fs')",
+        `const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' })`,
+        `writeFileSync(${JSON.stringify(pidFile)}, String(child.pid))`,
+        'setInterval(() => {}, 1000)',
+      ].join(';')
+
+      const result = await runCommand(process.execPath, ['-e', source], {
+        cwd: root,
+        env: process.env,
+        timeoutMs: 250,
+      })
+      grandchildPid = Number(await readFile(pidFile, 'utf8'))
+
+      expect(result.timedOut).toBe(true)
+      expect(Number.isSafeInteger(grandchildPid)).toBe(true)
+      expect(processExists(grandchildPid)).toBe(false)
+    } finally {
+      if (grandchildPid !== undefined && processExists(grandchildPid)) {
+        try { process.kill(grandchildPid) } catch {}
+      }
+      await rm(root, { recursive: true, force: true })
+    }
+  }, 10_000)
+
   test.each([
     ['workerCalls', 3],
     ['toolResults', 3],
@@ -96,13 +149,27 @@ describe('live Headless runner safety boundary', () => {
     ['approvalsDecided', 3],
   ] as const)('rejects extra %s session evidence', (field, value) => {
     const exact = {
-      eventTypes: ['turn/start', 'turn/end', 'assistant/message', 'tool/call', 'tool/result', 'approval/asked', 'approval/decided'],
+      eventTypes: ['turn/start', 'turn/end', 'assistant/message', 'tool/call', 'tool/result', 'approval/asked', 'approval/decided', 'request/header'],
       workerCalls: 2, toolResults: 2, approvalsAsked: 2, approvalsDecided: 2,
+      toolCalls: 2, requestHeaders: 2, exactCallEvidence: true, exactModelEvidence: true,
       models: ['deepseek-official/deepseek-v4-flash'],
     }
 
     expect(() => assertSessionEvidence(exact)).not.toThrow()
     expect(() => assertSessionEvidence({ ...exact, [field]: value })).toThrow('LIVE_HEADLESS_SESSION_EVIDENCE_MISSING')
+  })
+
+  test('rejects unpaired calls, approvals, results, or a mixed model route', () => {
+    const exact = {
+      eventTypes: ['turn/start', 'turn/end', 'assistant/message', 'tool/call', 'tool/result', 'approval/asked', 'approval/decided', 'request/header'],
+      workerCalls: 2, toolCalls: 2, toolResults: 2, approvalsAsked: 2, approvalsDecided: 2,
+      requestHeaders: 2, exactCallEvidence: true, exactModelEvidence: true,
+      models: ['deepseek-official/deepseek-v4-flash'],
+    }
+
+    expect(() => assertSessionEvidence({ ...exact, exactCallEvidence: false })).toThrow('LIVE_HEADLESS_SESSION_EVIDENCE_MISSING')
+    expect(() => assertSessionEvidence({ ...exact, exactModelEvidence: false })).toThrow('LIVE_HEADLESS_MODEL_EVIDENCE_MISSING')
+    expect(() => assertSessionEvidence({ ...exact, models: [...exact.models, 'other/provider-model'] })).toThrow('LIVE_HEADLESS_MODEL_EVIDENCE_MISSING')
   })
 
   test('builds an external-profile manifest from local tarballs without workspace references', () => {
@@ -205,22 +272,76 @@ describe('live Headless runner safety boundary', () => {
     expect(JSON.stringify(evidence)).not.toContain('opaque-session-id')
   })
 
-  test('reads the official RC.6 compressed session artifact', async () => {
+  test('reads only the official compressed session bound to this task and run window', async () => {
     const root = await mkdtemp(path.join(tmpdir(), 'live-headless-session-'))
     const sessionId = 'session-compressed-evidence'
-    const sessionDirectory = path.join(root, 'project', sessionId)
+    const taskRoot = path.resolve(root, 'trusted-task')
+    const foreignTaskRoot = path.resolve(root, 'foreign-task')
+    const startedAt = Date.now()
+    const sessionDirectory = path.join(root, harnessProjectKey(taskRoot), sessionId)
+    const foreignDirectory = path.join(root, harnessProjectKey(foreignTaskRoot), 'foreign-session')
     try {
       await mkdir(sessionDirectory, { recursive: true })
+      await mkdir(foreignDirectory, { recursive: true })
       const header = JSON.stringify({
         type: 'session',
         version: 0,
         id: sessionId,
-        createdAt: 1,
+        createdAt: startedAt + 1,
+        cwd: taskRoot,
         delegationDepth: 0,
       }) + '\n'
-      await writeFile(path.join(sessionDirectory, 'session.jsonl.zstd'), zstdCompressSync(header))
+      const foreignHeader = JSON.stringify({
+        type: 'session',
+        version: 0,
+        id: 'foreign-session',
+        createdAt: startedAt + 1,
+        cwd: foreignTaskRoot,
+        delegationDepth: 0,
+      }) + '\n'
+      const events = [
+        { type: 'turn/start', data: { turn: 1 } },
+        { type: 'request/header', data: { header: { config: { provider: 'deepseek-official', model: 'deepseek-v4-flash' } }, reason: 'initial' } },
+        { type: 'assistant/message', data: { message: { source: { provider: 'deepseek-official', model: 'deepseek-v4-flash' } } } },
+        { type: 'tool/call', data: { callId: 'call-1', name: 'worker_run' } },
+        { type: 'approval/asked', data: { id: 'approval-1', toolName: 'worker_run', callId: 'call-1' } },
+        { type: 'approval/decided', data: { id: 'approval-1', outcome: 'allowed-once' } },
+        { type: 'tool/result', data: { message: { source: { callId: 'call-1' } } } },
+        { type: 'request/header', data: { header: { config: { provider: 'deepseek-official', model: 'deepseek-v4-flash' } }, reason: 'change' } },
+        { type: 'assistant/message', data: { message: { source: { provider: 'deepseek-official', model: 'deepseek-v4-flash' } } } },
+        { type: 'tool/call', data: { callId: 'call-2', name: 'worker_run' } },
+        { type: 'approval/asked', data: { id: 'approval-2', toolName: 'worker_run', callId: 'call-2' } },
+        { type: 'approval/decided', data: { id: 'approval-2', outcome: 'allowed-once' } },
+        { type: 'tool/result', data: { message: { source: { callId: 'call-2' } } } },
+        { type: 'turn/end', data: { turn: 1, reason: 'idle' } },
+      ]
+      const content = `${header}${events.map(event => JSON.stringify(event)).join('\n')}\n`
+      await writeFile(path.join(sessionDirectory, 'session.jsonl.zstd'), zstdCompressSync(content))
+      await writeFile(path.join(foreignDirectory, 'session.jsonl.zstd'), zstdCompressSync(foreignHeader))
 
-      const session = await readNewSession(new Set(), root)
+      const session = await readNewSession(new Set(), root, taskRoot, startedAt, startedAt + 10)
+
+      expect(session.summary.sessionId).toBe(sessionId)
+      expect(session.summary.eventTypes).toContain('session')
+      expect(() => assertSessionEvidence(session.summary)).not.toThrow()
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  test('reads a plaintext session through the official persistence backend', async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'live-headless-plain-session-'))
+    const taskRoot = path.resolve(root, 'trusted-task')
+    const sessionId = 'session-plaintext-evidence'
+    const createdAt = Date.now()
+    const sessionDirectory = path.join(root, harnessProjectKey(taskRoot), sessionId)
+    try {
+      await mkdir(sessionDirectory, { recursive: true })
+      await writeFile(path.join(sessionDirectory, 'session.jsonl'), `${JSON.stringify({
+        type: 'session', version: 0, id: sessionId, createdAt, cwd: taskRoot, delegationDepth: 0,
+      })}\n`)
+
+      const session = await readNewSession(new Set(), root, taskRoot, createdAt, createdAt + 10)
 
       expect(session.summary.sessionId).toBe(sessionId)
       expect(session.summary.eventTypes).toEqual(['session'])
