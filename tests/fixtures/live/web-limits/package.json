@@ -1,0 +1,10 @@
+{
+  "name": "@data-analysis-agent/live-web-limits",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": "./index.js",
+  "files": [
+    "index.js"
+  ]
+}

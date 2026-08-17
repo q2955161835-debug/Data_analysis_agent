@@ -34,6 +34,9 @@ try/*.tmp
 try/compat/*
 !try/compat/README.md
 try/live-headless/
+try/live-real-project/
+try/live-web/
+try/live-artifacts/
 task-3-report.md
 *.log
 .worktrees/
