@@ -9,7 +9,7 @@
 | --- | --- | --- | --- | --- | --- |
 | Harness 兼容 | current/previous-1/previous-2 与上游预检 | L3 | `corepack pnpm test:compat` | 三种官方 surface 与 Adapter/Profile/Tool 版本精确匹配 | 离线通过；上游为已分类 `unsupported-change` |
 | Credential/Doctor | 官方 Credential Service 与最小 Provider probe | L3 | `corepack pnpm run doctor --offline`；受控 `--require-live-deepseek` | 只回读配置状态、模型与延迟；失败稳定闭合 | 门禁通过；历史模型回读不替代 workflow |
-| Headless 工作流 | 流、Skills、Tools、审批、候选/验证/发布、session | L3 | `corepack pnpm test:live:headless` | 真实官方 Profile 完成受限端到端证据 | 已取得真实 Flash、2 次 Tool/审批/结果和 session；完整 workflow/artifact 仍阻塞 |
+| Headless 工作流 | 流、Skills、Tools、审批、artifact、session | L3 | `corepack pnpm test:live:headless` | 真实官方 Profile 完成受限端到端证据 | **通过**：真实 Flash、2 次 Tool/结果/审批、2 个完成阶段与 2 个 artifact 均有精确证据 |
 | Web 真实项目 | 隐私预检、盲副本、官方 UI、审批与刷新恢复 | L3 | `corepack pnpm test:live:web -- --archived-project <授权隔离源> --model deepseek-v4-flash` | 真实盲测完成三阶段、final 和源哈希复核 | 阻塞于 Profile composition；仅安全边界通过 |
 | 恢复与分叉 | timeout、新 runId、quality evidence fork、session recovery | L3 | `corepack pnpm test:live:recovery` 与离线集成回归 | 无旧副作用重发，真实恢复保持审批/隔离语义 | 离线通过；真实 recovery 为固定 blocker |
 | 安全与发布边界 | limits、秘密扫描、owned cleanup、git 状态 | L3 | `node scripts/assert-no-secret-leak.mjs`、`git diff --check` | 无秘密/用户数据泄漏；不得将 blocker 误报为通过 | 安全回归通过；最终结论阻塞 |
@@ -26,7 +26,7 @@
 
 预期：上述所有跨模块链路在真实官方 Harness 与 DeepSeek 模型下均可证明，且输入、凭据、prompt、response、args、原始 stderr 和用户归档不进入 Git 或持久报告。
 
-结果：离线 workflow、lifecycle、schema projection、limits、provider swap、失败注入与 evidence fork 均有通过证据。Headless 的 Profile composition 已修复，受控实测取得真实 Flash、2 次 `worker_run`、2 次 tool result、2 组审批和压缩 session；随后因合成 Worker 参数错误未完成 workflow。该契约与 session/call/cleanup 门禁已修复并独立复验通过，但停止边界后尚未取得修复后的真实 artifact/workflow 回读。Web 仍在 composition preflight 终止，因此真实跨入口主链未完成。
+结果：离线 workflow、lifecycle、schema projection、limits、provider swap、失败注入与 evidence fork 均有通过证据。修复后的 Headless 受控实测精确使用 Flash，2 次 `worker_run`、2 次结果、2 组审批、2 个完成阶段与 2 个 artifact 全部成功；文件 SHA-256 与 response、event、provenance、report 一致，压缩 session、Profile 清理和进程清理均通过独立 L3 复验。Web 仍在 composition preflight 终止，因此跨入口整体主链尚未完成。
 
 ### 场景：官方 Web 的数据与浏览器边界
 
@@ -54,9 +54,9 @@
 
 - 最新独立复验窗口未发起 API、模型、Headless 或 Web 调用；此前受控 Headless 实测只保留脱敏结构证据，未读取凭据，外置 Profile 已按 identity 清理。
 - 历史受控 Doctor 模型回读、兼容矩阵与离线安全测试可证明各自门禁，但不能证明真实多阶段 Agent workflow。
-- Headless 的已知代码缺口已由最小修复和独立复验关闭，但仍须重新取得完整 artifact/workflow；Web 与 Recovery blocker 仍需处理。三者取得真实 stream、tool、approval、artifact、session/refresh 和源哈希证据后再更新结论。
+- Headless 已取得完整真实 Tool/approval/stage/artifact/session 证据并通过独立复验；Web 与 Recovery blocker 仍需处理，取得真实 UI workflow、session/refresh、源哈希和恢复证据后再更新整体结论。
 - 在此之前，禁止将 Fake、Replay、无模型 surface、跳过的 Playwright 用例或仅代码测试标记为真实通过；不得合并主线或发布。
 
 ## 最终结论
 
-**阻塞**。跨模块离线安全与契约已覆盖，Headless 已有真实 Flash/Tool/approval/session 的部分主链证据；但修复后的完整 Headless workflow、官方 Web 真实项目和 Recovery 仍缺端到端证据。
+**阻塞**。跨模块离线安全与契约已覆盖，官方 Headless 真实工具链已经通过；但官方 Web 真实项目和 Recovery 仍缺端到端证据。

@@ -1,6 +1,6 @@
 # Harness 工具与 Profile 装配模块验收
 
-> 当前状态：2026-08-16 独立 L2 正式验收通过。
+> 当前状态：2026-08-17 离线 L2 与真实 Headless L3 独立验收通过。
 
 ## 汇总表格
 
@@ -11,6 +11,7 @@
 | 交付工具 | validation、精确 approval、候选防篡改、原子发布 | L2 | `pnpm vitest run packages/tools/tests/delivery-tool.spec.ts` | 只发布已验证且精确批准的候选版本，生成 artifact index，不覆盖 final | 通过 |
 | Harness 注册 | 三工具注册、typed schema 与卸载 | L2 | `pnpm vitest run packages/tools/tests/registration.spec.ts` | 仅注册三个项目工具，卸载后无残留 | 通过 |
 | Profile 装配 | guard → policy/Skills/workflow → tools，缺工作流状态闭合失败 | L2 | `pnpm vitest run packages/profile-data-analysis/tests/runtime.spec.ts` | Web/Headless 共用真实装配；无显式工作区或状态时拒绝执行 | 通过 |
+| Headless 真实装配 | 官方 Profile → Flash → Tool/审批 → Python Worker → workflow/artifact/session | L3 | `pnpm test:live:headless` | 两个受控阶段真实完成，证据精确关联且无残留 Profile/进程 | 通过：独立 L3 复验 C0/I0/M0 |
 
 ## 详细报告
 
@@ -52,3 +53,14 @@
 3. 对不存在事件账本的任务尝试 `worker_run`，随后卸载 Profile。
 
 预期：三个工具仅经 HarnessBridge 注册；缺工作流状态返回 `POLICY_WORKFLOW_STATE_UNAVAILABLE`；卸载后监听器、工具、guard 和 prompt 均无残留；离线过程无网络调用。
+
+#### 场景：官方 Headless 真实两阶段执行
+
+1. 在显式 opt-in、Flash、最多 4 次模型调用、1024 tokens 和 180 秒总限额下启动官方 Headless Profile。
+2. 要求 Agent 依次执行 quality profile 与 descriptive statistics 两次 `worker_run`，并按 callId 回读 tool result 与一次性 approval。
+3. 回读 workflow event、Python Worker response、stage artifact、provenance、压缩 session 和安全 report，并独立复算文件 SHA-256。
+4. 运行结束后核对外置 Profile 不存在、相关进程为 0、Git 工作树干净。
+
+预期：模型路由精确为 `deepseek-official/deepseek-v4-flash`；两次工具、结果和审批一一对应；两个 stage 均完成且各发布一个哈希一致的 artifact；报告不包含凭据、prompt、args 或响应正文；无自有资源残留。
+
+结果：2026-08-17 真实运行及独立 L3 复验均通过，Critical/Important/Minor 为 0。该结论只覆盖 Headless；Web 与 Recovery 在跨模块 M4 验收中仍为阻塞。
