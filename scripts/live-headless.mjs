@@ -353,6 +353,40 @@ async function sessionPaths(sessionsRoot) {
 function numberValue(value) { return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : 0 }
 function record(value) { return typeof value === 'object' && value !== null && !Array.isArray(value) ? value : undefined }
 
+const SAFE_FAILURE_EVENT_TYPES = new Set([
+  'turn/start', 'turn/end', 'assistant/message', 'tool/call', 'tool/result',
+  'approval/asked', 'approval/decided',
+])
+
+export function failureSessionEvidence(summary) {
+  const source = record(summary)
+  if (source === undefined) return undefined
+  const eventTypes = Array.isArray(source.eventTypes)
+    ? source.eventTypes.filter(value => typeof value === 'string' && SAFE_FAILURE_EVENT_TYPES.has(value)).sort()
+    : []
+  const models = Array.isArray(source.models)
+    ? source.models.filter(value => typeof value === 'string' && /^[A-Za-z][A-Za-z0-9-]{0,63}\/[A-Za-z][A-Za-z0-9._-]{0,127}$/u.test(value)).sort()
+    : []
+  const tokenUsage = record(source.tokenUsage)
+  return {
+    eventTypes,
+    workerCalls: numberValue(source.workerCalls),
+    toolResults: numberValue(source.toolResults),
+    approvalsAsked: numberValue(source.approvalsAsked),
+    approvalsDecided: numberValue(source.approvalsDecided),
+    assistantMessages: numberValue(source.assistantMessages),
+    turns: numberValue(source.turns),
+    models,
+    tokenUsage: {
+      inputTokens: numberValue(tokenUsage?.inputTokens),
+      outputTokens: numberValue(tokenUsage?.outputTokens),
+      cacheReadTokens: numberValue(tokenUsage?.cacheReadTokens),
+      cacheWriteTokens: numberValue(tokenUsage?.cacheWriteTokens),
+      reasoningTokens: numberValue(tokenUsage?.reasoningTokens),
+    },
+  }
+}
+
 function summarizeSession(events, sessionFile) {
   const eventTypes = new Set(); let workerCalls = 0; let toolResults = 0; let approvalsAsked = 0; let approvalsDecided = 0; let assistantMessages = 0; let turns = 0
   const usage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0 }
@@ -541,11 +575,11 @@ async function main() {
   const startedAt = Date.now()
   const deadline = createLiveDeadline(startedAt, options.timeoutMs)
   const configuredDshHome = path.resolve(process.env.DSH_HOME); const runRoot = path.join(PROJECT_ROOT, 'try', 'live-headless', safeRunId())
-  const dshHome = configuredDshHome
+  const dshHome = configuredDshHome; let before = new Set()
   await mkdir(path.dirname(runRoot), { recursive: true }); await mkdir(runRoot, { recursive: false }); let profileDir; let phase = 'tarball-build'
   try {
     const artifacts = await buildTarballs(runRoot, deadline); phase = 'task-prepare'; const task = await prepareTask(runRoot)
-    const before = await sessionPaths(path.join(dshHome, 'sessions'))
+    before = await sessionPaths(path.join(dshHome, 'sessions'))
     phase = 'profile-install'; profileDir = await installProfile(dshHome, artifacts, runRoot, deadline)
     phase = 'profile-composition-preflight'
     await runProfileCompositionPreflight(profileDir, dshHome, deadline)
@@ -557,6 +591,9 @@ async function main() {
     const report = { schemaVersion: '1.0', outcome: 'passed', profile: PROFILE_NAME, model: 'deepseek-official/deepseek-v4-flash', limits: options, durationMs: Date.now() - startedAt, session: session.summary, workflow, deferred: ['LIVE_HEADLESS_REJECT_THEN_NEW_REQUEST_ID_RECOVERY_DEFERRED_TO_TASK5'] }
     await writeReport(runRoot, report); process.stdout.write(`${JSON.stringify(report)}\n`)
   } catch (error) {
+    const failureSession = await readNewSession(before, path.join(dshHome, 'sessions'))
+      .then(result => failureSessionEvidence(result.summary))
+      .catch(() => undefined)
     await writeReport(runRoot, {
       schemaVersion: '1.0',
       outcome: 'failed',
@@ -565,6 +602,7 @@ async function main() {
       durationMs: Date.now() - startedAt,
       failureCode: stableLiveFailureCode(error),
       phase,
+      ...(failureSession === undefined ? {} : { session: failureSession }),
     }).catch(() => {})
     throw error
   } finally {

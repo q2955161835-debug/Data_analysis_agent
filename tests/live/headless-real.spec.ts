@@ -12,6 +12,7 @@ import {
   createLiveWorkerCalls,
   createWorkerDigestEnvironment,
   classifyDshFailure,
+  failureSessionEvidence,
   localPackageModuleUrl,
   profileCompositionPreflightArgs,
   parseLiveHeadlessOptions,
@@ -155,5 +156,36 @@ describe('live Headless runner safety boundary', () => {
   test('patches the external Profile with only its bounded test-only limits plugin', () => {
     expect(createLiveProfilePatch()).toContain('@data-analysis-agent/live-headless-limits')
     expect(createLiveProfilePatch()).not.toContain('preflight')
+  })
+
+  test('projects only safe session telemetry into a failed live-run report', () => {
+    const privateText = ['private', 'model', 'response'].join('-')
+    const evidence = failureSessionEvidence({
+      sessionId: 'opaque-session-id',
+      eventTypes: ['turn/start', 'assistant/message'],
+      workerCalls: 0,
+      toolResults: 0,
+      approvalsAsked: 0,
+      approvalsDecided: 0,
+      assistantMessages: 1,
+      turns: 1,
+      models: ['deepseek-official/deepseek-v4-flash'],
+      tokenUsage: { inputTokens: 9, outputTokens: 5, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0 },
+      message: privateText,
+    } as never)
+
+    expect(evidence).toEqual({
+      eventTypes: ['assistant/message', 'turn/start'],
+      workerCalls: 0,
+      toolResults: 0,
+      approvalsAsked: 0,
+      approvalsDecided: 0,
+      assistantMessages: 1,
+      turns: 1,
+      models: ['deepseek-official/deepseek-v4-flash'],
+      tokenUsage: { inputTokens: 9, outputTokens: 5, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0 },
+    })
+    expect(JSON.stringify(evidence)).not.toContain(privateText)
+    expect(JSON.stringify(evidence)).not.toContain('opaque-session-id')
   })
 })
