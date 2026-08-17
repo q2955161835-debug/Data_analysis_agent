@@ -1,5 +1,5 @@
-import { randomUUID } from 'node:crypto'
-import { chmod, copyFile, lstat, mkdir, readdir, rm } from 'node:fs/promises'
+import { createHash, randomUUID } from 'node:crypto'
+import { chmod, copyFile, lstat, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 
 import { assertRelativeArtifactPath, type ArtifactRef, type WorkflowEvent, type WorkflowPlan } from '@data-analysis-agent/contracts'
@@ -15,6 +15,7 @@ import {
 import { EventStore } from './event-store.js'
 import { workflowError } from './errors.js'
 import { PlanStore } from './plan-store.js'
+import { project } from './projector.js'
 
 
 export interface ForkWorkflowOptions {
@@ -95,11 +96,73 @@ async function copyReadonlyEvidence(
     }
     const childReference = evidenceDestination(index, reference)
     const destinationPath = containedPath(childTaskRoot, childReference.path)
-    await copyFile(sourcePath, destinationPath)
+    const contents = await readFile(sourcePath)
+    const digest = createHash('sha256').update(contents).digest('hex')
+    if (typeof reference.sha256 !== 'string' || !/^[a-f0-9]{64}$/u.test(reference.sha256) || digest !== reference.sha256) {
+      workflowError('FORK_EVIDENCE_DIGEST_MISMATCH', 'fork evidence bytes do not match the recorded digest', {
+        path: reference.path,
+      })
+    }
+    await writeFile(destinationPath, contents, { flag: 'wx' })
     await chmod(destinationPath, 0o444)
     copied.push(childReference)
   }
   return copied
+}
+
+
+function record(value: unknown): Record<string, unknown> | undefined {
+  return typeof value === 'object' && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : undefined
+}
+
+
+async function verifyReadonlyEvidence(
+  sourceTaskRoot: string,
+  sourceTaskId: string,
+  boundaryEventId: string,
+  plans: readonly WorkflowPlan[],
+  evidence: ArtifactRef[],
+): Promise<void> {
+  if (evidence.length === 0) return
+  const events = []
+  for await (const event of new EventStore(sourceTaskRoot).read(sourceTaskId)) events.push(event)
+  const boundaryIndex = events.findIndex(event => event.eventId === boundaryEventId)
+  if (boundaryIndex < 0) {
+    workflowError('FORK_EVIDENCE_BOUNDARY_INVALID', 'fork evidence requires a durable workflow boundary event')
+  }
+  let state
+  try {
+    state = project(events.slice(0, boundaryIndex + 1))
+  } catch {
+    workflowError('FORK_EVIDENCE_BOUNDARY_INVALID', 'fork evidence boundary cannot be projected safely')
+  }
+  const plan = plans.find(candidate => candidate.planVersion === state.planVersion)
+  if (plan === undefined) {
+    workflowError('FORK_EVIDENCE_BOUNDARY_INVALID', 'fork evidence boundary has no matching source plan')
+  }
+  for (const reference of evidence) {
+    assertRelativeArtifactPath(reference.path)
+    if (typeof reference.sha256 !== 'string' || !/^[a-f0-9]{64}$/u.test(reference.sha256)) {
+      workflowError('FORK_EVIDENCE_DIGEST_MISMATCH', 'fork evidence requires a recorded sha256 digest', { path: reference.path })
+    }
+    const artifactEvent = events.slice(0, boundaryIndex + 1).find((event) => {
+      if (event.type !== 'artifact.published' || event.stageId === undefined) return false
+      const artifact = record(record(event.payload)?.artifact)
+      if (artifact?.path !== reference.path || artifact.sha256 !== reference.sha256) return false
+      if (reference.mediaType !== undefined && artifact.mediaType !== reference.mediaType) return false
+      if (!artifact.path.startsWith(`work/stages/${event.stageId}/runs/${event.runId}/`)) return false
+      const stage = state.stages[event.stageId]
+      const stagePlan = plan.stages.find(candidate => candidate.id === event.stageId)
+      return stage?.status === 'completed'
+        && stage.completedRunId === event.runId
+        && stagePlan?.capability === 'quality'
+    })
+    if (artifactEvent === undefined) {
+      workflowError('FORK_EVIDENCE_BOUNDARY_INVALID', 'fork evidence must be a published artifact from a completed quality stage before the boundary', {
+        path: reference.path,
+      })
+    }
+  }
 }
 
 
@@ -146,6 +209,14 @@ export async function forkWorkflow(options: ForkWorkflowOptions): Promise<ForkWo
   await assertExistingDirectoryContained(sourceTaskRoot, sourceInput)
   const history = await new PlanStore(sourceTaskRoot).history(options.sourceTaskId)
   if (history.length === 0) workflowError('FORK_PLAN_HISTORY_REQUIRED', 'source task has no plan history')
+  const requestedEvidence = options.readonlyEvidence ?? []
+  await verifyReadonlyEvidence(
+    sourceTaskRoot,
+    options.sourceTaskId,
+    options.boundaryEventId,
+    history,
+    requestedEvidence,
+  )
 
   let childTaskRoot: string | undefined
   try {
@@ -161,7 +232,7 @@ export async function forkWorkflow(options: ForkWorkflowOptions): Promise<ForkWo
     const readonlyEvidence = await copyReadonlyEvidence(
       sourceTaskRoot,
       childTaskRoot,
-      options.readonlyEvidence ?? [],
+      requestedEvidence,
     )
 
     const childPlans = history.map(plan => childPlan(plan, options.childTaskId))

@@ -75,6 +75,27 @@ describe('HarnessBridge sessions, skills, and approval', () => {
     )
   })
 
+  test('omits credential-shaped correlation identifiers from a recovered session snapshot', async () => {
+    const context = createFakeContext()
+    const credentialLike = ['sk', 'abcdefghijklmnopqrstuvwx'].join('-')
+    context.sessions.source.events.push({
+      seq: 9,
+      type: credentialLike,
+      eventId: credentialLike,
+      taskId: credentialLike,
+      runId: credentialLike,
+      stageId: credentialLike,
+      toolCallId: credentialLike,
+      data: { eventId: credentialLike, taskId: credentialLike, runId: credentialLike },
+    } as never)
+    const bridge = createHarnessBridge(context)
+
+    const recovered = await bridge.recoverSession('source')
+
+    expect(recovered.events.at(-1)).toEqual({ sessionId: 'source', kind: 'unknown', sequence: 9 })
+    expect(JSON.stringify(recovered)).not.toContain(credentialLike)
+  })
+
   test('reports an unsupported boundary fork instead of simulating success', async () => {
     const context = createFakeContext()
     ;(context.sessions as { fork?: unknown }).fork = undefined

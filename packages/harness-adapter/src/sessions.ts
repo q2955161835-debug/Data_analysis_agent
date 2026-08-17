@@ -50,13 +50,28 @@ export interface RecoveredHarnessSession {
 }
 
 
+function credentialShaped(value: string): boolean {
+  return /(?:^|[^A-Za-z0-9_-])(?:sk|ds)-[A-Za-z0-9_-]{20,}(?:$|[^A-Za-z0-9_-])/iu.test(value)
+    || /(?:^|[._:-])(?:api[-_]?key|access[-_]?token|refresh[-_]?token|password|passwd|secret|cookie|authorization|bearer)(?:$|[._:-])/iu.test(value)
+    || value.includes('-----BEGIN')
+}
+
+
 function safeIdentifier(value: unknown): string | undefined {
-  return typeof value === 'string' && /^[\p{L}\p{N}._:-]{1,128}$/u.test(value) ? value : undefined
+  return typeof value === 'string'
+    && /^[\p{L}\p{N}._:-]{1,128}$/u.test(value)
+    && !credentialShaped(value)
+    ? value
+    : undefined
 }
 
 
 function safeEventKind(value: unknown): string | undefined {
-  return typeof value === 'string' && /^[A-Za-z0-9._:/-]{1,128}$/u.test(value) ? value : undefined
+  return typeof value === 'string'
+    && /^[A-Za-z0-9._:/-]{1,128}$/u.test(value)
+    && !credentialShaped(value)
+    ? value
+    : undefined
 }
 
 
