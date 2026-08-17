@@ -31,6 +31,12 @@ type Disposer = () => void
 type UnknownFunction = (...args: any[]) => unknown
 
 
+const HARNESS_SCHEMA_KEYS = new Set([
+  'type', 'oneOf', 'properties', 'required', 'additionalProperties', 'items', 'enum', 'const',
+  'description', 'title', 'default', 'examples',
+])
+
+
 function record(value: unknown): Record<string, unknown> | undefined {
   return typeof value === 'object' && value !== null ? value as Record<string, unknown> : undefined
 }
@@ -93,15 +99,65 @@ function renderJson(value: unknown): string {
 }
 
 
+function plainRecord(value: unknown): Record<string, unknown> | undefined {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : undefined
+}
+
+
+function cloneJsonValue(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(cloneJsonValue)
+  const source = plainRecord(value)
+  if (source === undefined) return value
+  return Object.fromEntries(Object.entries(source).map(([key, item]) => [key, cloneJsonValue(item)]))
+}
+
+
+function projectHarnessSchemaNode(value: unknown): unknown {
+  const source = plainRecord(value)
+  if (source === undefined) return cloneJsonValue(value)
+  const projected: Record<string, unknown> = {}
+  for (const [key, item] of Object.entries(source)) {
+    if (!HARNESS_SCHEMA_KEYS.has(key)) continue
+    if (key === 'properties') {
+      const properties = plainRecord(item)
+      if (properties !== undefined) {
+        projected.properties = Object.fromEntries(
+          Object.entries(properties).map(([name, schema]) => [name, projectHarnessSchemaNode(schema)]),
+        )
+      }
+    } else if (key === 'items') {
+      projected.items = projectHarnessSchemaNode(item)
+    } else if (key === 'oneOf' && Array.isArray(item)) {
+      projected.oneOf = item.map(projectHarnessSchemaNode)
+    } else {
+      projected[key] = cloneJsonValue(item)
+    }
+  }
+  return projected
+}
+
+
+/**
+ * Project a project-owned strict JSON Schema onto the subset enforced by
+ * the installed DeepSeek Harness. Project tools keep validating the original
+ * request and response contracts before execution or publication.
+ */
+export function projectHarnessSchema(schema: object): object {
+  return projectHarnessSchemaNode(schema) as object
+}
+
+
 export function registerProjectTool(context: unknown, definition: ProjectToolDefinition): Disposer {
   const tools = record(context)?.tools
   const register = functionAt(tools, 'register')
   return disposer(register({
     name: definition.name,
     description: definition.description,
-    parameters: definition.inputSchema,
+    parameters: projectHarnessSchema(definition.inputSchema),
     output: {
-      schema: definition.outputSchema,
+      schema: projectHarnessSchema(definition.outputSchema),
       render: (_args: unknown, value: unknown) => [{ type: 'text', text: renderJson(value) }],
     },
     execute: (args: unknown, execution: unknown) => definition.execute(args, executionSignal(execution)),

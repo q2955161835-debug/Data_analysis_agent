@@ -32,6 +32,50 @@ describe('HarnessBridge tools', () => {
     expect(context.tools.definitions).toHaveLength(0)
   })
 
+  test('projects unsupported business-schema constraints at the Harness registration boundary', () => {
+    const context = createFakeContext()
+    const bridge = createHarnessBridge(context)
+    const inputSchema = {
+      type: 'object',
+      additionalProperties: false,
+      required: ['taskId'],
+      properties: {
+        taskId: { type: 'string', minLength: 1, pattern: '^[A-Za-z0-9._:-]+$' },
+        entries: { type: 'array', minItems: 1, items: { type: 'integer', minimum: 0 } },
+      },
+    }
+    const outputSchema = {
+      type: 'object',
+      required: ['ok'],
+      properties: { ok: { type: 'boolean', nullable: false } },
+    }
+
+    bridge.registerTool({
+      name: 'schema_projection_test',
+      description: 'Keep strict validation inside the project tool.',
+      inputSchema,
+      outputSchema,
+      execute: async () => ({ ok: true }),
+    })
+
+    const registered = context.tools.definitions[0] as any
+    expect(registered.parameters).toEqual({
+      type: 'object',
+      additionalProperties: false,
+      required: ['taskId'],
+      properties: {
+        taskId: { type: 'string' },
+        entries: { type: 'array', items: { type: 'integer' } },
+      },
+    })
+    expect(registered.output.schema).toEqual({
+      type: 'object',
+      required: ['ok'],
+      properties: { ok: { type: 'boolean' } },
+    })
+    expect(inputSchema.properties.taskId.pattern).toBe('^[A-Za-z0-9._:-]+$')
+  })
+
   test('maps a synchronous project denial onto the upstream monotonic guard', () => {
     const context = createFakeContext()
     const bridge = createHarnessBridge(context)

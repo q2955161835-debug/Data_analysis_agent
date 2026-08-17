@@ -114,6 +114,18 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\acceptance-offline
 corepack pnpm run doctor --require-live-deepseek
 ```
 
+受控 Headless E2E 仅用于 M4 的本机专用测试凭据验证。它必须显式 opt-in，先将项目包构建为临时本地 tarball，再在官方 `DSH_HOME` 下临时安装同名 Headless Profile；只允许两个精确的 `worker_run` 审批，并在第五次模型请求前阻断。它不会读取 `.credentials.yaml`、不会继承 `DEEPSEEK_API_KEY` 进子进程，也不会输出 prompt、模型回复或 Key。成功后仅打印安全的 session/event/哈希摘要并清理自身 Profile；失败时只输出稳定错误码。
+
+```powershell
+$env:DSH_HOME = 'D:\29551\deepseek-harness'
+$env:DA_RUN_LIVE_HEADLESS = '1'
+corepack pnpm test:live:headless
+```
+
+普通离线测试不会收集 `tests/live/`，未设置 `DA_RUN_LIVE_HEADLESS=1` 的上述命令安全失败，不能作为真实验收绿灯。
+
+可用 `--max-model-calls` 与 `--max-tokens` 仅下调本次 runner 的既定安全上限；runner 将这两个受限值传给 test-only limits 插件，不能通过环境变量提高上限。
+
 ## 目录结构
 
 ```text

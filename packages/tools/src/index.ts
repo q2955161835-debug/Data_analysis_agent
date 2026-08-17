@@ -1,4 +1,4 @@
-import type { ArtifactRecord, WorkerResponse } from '@data-analysis-agent/contracts'
+import type { ArtifactRecord, WorkerResponse, WorkflowEvent } from '@data-analysis-agent/contracts'
 import type { HarnessBridge } from '@data-analysis-agent/harness-adapter'
 import type { WorkflowState } from '@data-analysis-agent/workflow-core'
 
@@ -23,6 +23,7 @@ export interface DataAnalysisToolsOptions {
   executeWorker: WorkerExecutor
   taskRootFor(taskId: string): string
   getState(taskId: string): Promise<WorkflowState>
+  appendWorkflowEvent?(event: WorkflowEvent): Promise<void>
   now?(): string
 }
 

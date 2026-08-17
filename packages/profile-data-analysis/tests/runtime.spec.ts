@@ -50,4 +50,5 @@ describe('Data Analysis Profile runtime assembly', () => {
     await expect(apply(context)).rejects.toThrow('PROFILE_WORKSPACE_ROOT_REQUIRED')
     vi.unstubAllEnvs()
   })
+
 })

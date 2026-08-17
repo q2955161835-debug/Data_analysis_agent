@@ -10,6 +10,7 @@ import {
   workerResponseSchema,
   type WorkerRequest,
   type WorkerResponse,
+  type WorkflowEvent,
 } from '@data-analysis-agent/contracts'
 import type { ProjectToolDefinition } from '@data-analysis-agent/harness-adapter'
 
@@ -253,10 +254,42 @@ export function createSubprocessWorkerExecutor(
 export interface WorkerToolOptions {
   executeWorker: WorkerExecutor
   taskRootFor(taskId: string): string
+  appendWorkflowEvent?(event: WorkflowEvent): Promise<void>
+  now?(): string
+}
+
+
+function lifecycleEvent(
+  request: ScopedWorkerRequest,
+  type: Extract<WorkflowEvent['type'], 'stage.started' | 'artifact.published' | 'stage.completed' | 'stage.blocked' | 'stage.failed'>,
+  payload: Record<string, unknown>,
+  now: () => string,
+): WorkflowEvent {
+  return {
+    schemaVersion: '1.0',
+    eventId: randomUUID(),
+    taskId: request.taskId,
+    runId: request.runId,
+    stageId: request.stageId,
+    type,
+    occurredAt: now(),
+    payload,
+  }
+}
+
+
+function responseIssue(response: WorkerResponse): NonNullable<WorkerResponse['error']> {
+  return response.error ?? {
+    code: 'WORKER_RESPONSE_ERROR',
+    message: 'Worker returned a non-success response without an error payload',
+    retryable: false,
+  }
 }
 
 
 export function createWorkerTool(options: WorkerToolOptions): ProjectToolDefinition {
+  const appendWorkflowEvent = options.appendWorkflowEvent
+  const now = options.now ?? (() => new Date().toISOString())
   return {
     name: 'worker_run',
     description: 'Run an approved data-analysis Worker operation inside one trusted task workspace.',
@@ -265,7 +298,40 @@ export function createWorkerTool(options: WorkerToolOptions): ProjectToolDefinit
     async execute(args, signal) {
       const request = parseScopedWorkerRequest(args)
       assertWorkerTaskBoundary(request, options.taskRootFor)
-      return parseWorkerResponse(await options.executeWorker(request, signal))
+      if (appendWorkflowEvent !== undefined) {
+        await appendWorkflowEvent(lifecycleEvent(request, 'stage.started', {}, now))
+      }
+
+      let response: WorkerResponse
+      try {
+        response = parseWorkerResponse(await options.executeWorker(request, signal))
+      } catch (error) {
+        if (appendWorkflowEvent !== undefined) {
+          await appendWorkflowEvent(lifecycleEvent(request, 'stage.failed', {
+            error: {
+              code: 'WORKER_EXECUTION_THROWN',
+              message: 'Worker execution threw before a typed response was returned',
+              retryable: true,
+            },
+          }, now))
+        }
+        throw error
+      }
+
+      if (appendWorkflowEvent === undefined) return response
+      if (response.status === 'ok') {
+        for (const artifact of response.artifacts) {
+          await appendWorkflowEvent(lifecycleEvent(request, 'artifact.published', { artifact }, now))
+        }
+        await appendWorkflowEvent(lifecycleEvent(request, 'stage.completed', {}, now))
+      } else if (response.status === 'blocked') {
+        await appendWorkflowEvent(lifecycleEvent(request, 'stage.blocked', {
+          ...(response.error === undefined ? {} : { error: response.error }),
+        }, now))
+      } else {
+        await appendWorkflowEvent(lifecycleEvent(request, 'stage.failed', { error: responseIssue(response) }, now))
+      }
+      return response
     },
   }
 }

@@ -193,7 +193,7 @@ describe('project', () => {
     )
   })
 
-  test('requires runId uniqueness across all stage attempts in one task', () => {
+  test('allows one candidate runId to cross distinct package and validation stages', () => {
     const secondStagePlan: WorkflowPlan = {
       ...plan,
       stages: [
@@ -205,12 +205,25 @@ describe('project', () => {
         },
       ],
     }
-    expect(() => project([
+    expect(project([
       { ...proposed, payload: { plan: secondStagePlan } },
       approved,
-      event('evt-global-run-1', 'stage.started', {}, 'S001-quality'),
-      event('evt-global-run-2', 'stage.completed', {}, 'S001-quality'),
-      event('evt-global-run-3', 'stage.started', {}, 'S002-statistics'),
+      event('evt-candidate-run-1', 'stage.started', {}, 'S001-quality', undefined, 'candidate-001'),
+      event('evt-candidate-run-2', 'stage.completed', {}, 'S001-quality', undefined, 'candidate-001'),
+      event('evt-candidate-run-3', 'stage.started', {}, 'S002-statistics', undefined, 'candidate-001'),
+    ]).stages['S002-statistics']).toMatchObject({ status: 'running', activeRunId: 'candidate-001' })
+  })
+
+  test('rejects reuse of an earlier runId by a retried attempt in the same stage', () => {
+    expect(() => project([
+      proposed,
+      approved,
+      event('evt-retry-run-1', 'stage.started', {}, 'S001-quality', undefined, 'run-001'),
+      event('evt-retry-run-2', 'stage.failed', {
+        error: { code: 'TRANSIENT', message: 'synthetic', retryable: true },
+      }, 'S001-quality', undefined, 'run-001'),
+      event('evt-retry-run-3', 'stage.retry-requested', { reason: 'operator approved retry' }, 'S001-quality', undefined, 'run-001'),
+      event('evt-retry-run-4', 'stage.started', {}, 'S001-quality', undefined, 'run-001'),
     ])).toThrowError(expect.objectContaining({ code: 'WORKFLOW_RUN_ID_REUSED' }))
   })
 })

@@ -77,6 +77,13 @@ async function record(store: EventStore, events: WorkflowEvent[], item: Workflow
 }
 
 
+async function synchronize(store: EventStore, events: WorkflowEvent[], taskId: string): Promise<void> {
+  const persisted: WorkflowEvent[] = []
+  for await (const item of store.read(taskId)) persisted.push(item)
+  events.splice(0, events.length, ...persisted)
+}
+
+
 function registeredTool(context: ReturnType<typeof createFakeProfileContext>, name: string): ProjectToolDefinition {
   const definition = context.tools.catalog.find(tool => tool.name === name)
   if (definition === undefined || typeof definition.execute !== 'function') {
@@ -146,7 +153,7 @@ describe('offline DSH plugin golden path', () => {
 
     const worker = registeredTool(context, 'worker_run')
     const kpiRun = 'run-kpi'
-    await record(store, events, event(requirement.taskId, sequence++, 'stage.started', {}, kpiStage.id, 'event-kpi'))
+    const beforeKpiLifecycle = events.length
     const kpi = await worker.execute({
       taskId: requirement.taskId, schemaVersion: '1.0', taskRoot: created.taskRoot, stageId: kpiStage.id,
       runId: kpiRun, capability: 'enterprise', operation: 'enterprise.kpi',
@@ -155,8 +162,10 @@ describe('offline DSH plugin golden path', () => {
       limits: { timeoutSeconds: 30, maxOutputBytes: 20_000_000 },
     } satisfies ScopedWorkerRequest, new AbortController().signal) as { status: string; artifacts: ArtifactRecord[] }
     expect(kpi.status).toBe('ok')
-    for (const artifact of kpi.artifacts) await record(store, events, event(requirement.taskId, sequence++, 'artifact.published', { artifact }, kpiStage.id, 'event-kpi'))
-    await record(store, events, event(requirement.taskId, sequence++, 'stage.completed', {}, kpiStage.id, 'event-kpi'))
+    await synchronize(store, events, requirement.taskId)
+    expect(events.slice(beforeKpiLifecycle).map(item => item.type)).toEqual([
+      'stage.started', ...kpi.artifacts.map(() => 'artifact.published'), 'stage.completed',
+    ])
 
     const enterpriseEvidence = kpi.artifacts.find(artifact => artifact.mediaType === 'application/vnd.da.enterprise-analysis+json')!
     const revised = revisePlan({
@@ -175,7 +184,6 @@ describe('offline DSH plugin golden path', () => {
     for (const section of packageParameters.sections) {
       section.sourceArtifacts = section.sourceArtifacts.map(source => source.endsWith('/analysis.json') ? analysis.path : metricTable.path)
     }
-    await record(store, events, event(requirement.taskId, sequence++, 'stage.started', {}, packageStage.id, 'event-package'))
     const packageResponse = await worker.execute({
       taskId: requirement.taskId, schemaVersion: '1.0', taskRoot: created.taskRoot, stageId: packageStage.id,
       runId: packageRun, capability: 'delivery', operation: 'delivery.package',
@@ -184,12 +192,10 @@ describe('offline DSH plugin golden path', () => {
       limits: { timeoutSeconds: 30, maxOutputBytes: 20_000_000 },
     } satisfies ScopedWorkerRequest, new AbortController().signal) as { status: string; artifacts: ArtifactRecord[] }
     expect(packageResponse.status, JSON.stringify(packageResponse)).toBe('ok')
-    for (const artifact of packageResponse.artifacts) await record(store, events, event(requirement.taskId, sequence++, 'artifact.published', { artifact }, packageStage.id, 'event-package'))
-    await record(store, events, event(requirement.taskId, sequence++, 'stage.completed', {}, packageStage.id, 'event-package'))
+    await synchronize(store, events, requirement.taskId)
 
     const validationStage = revised.stages.find(stage => stage.operation === 'validation.verify')!
     const manifest = packageResponse.artifacts.find(artifact => artifact.mediaType === 'application/vnd.da.candidate-manifest+json')!
-    await record(store, events, event(requirement.taskId, sequence++, 'stage.started', {}, validationStage.id, 'event-validation'))
     const validationResponse = await worker.execute({
       taskId: requirement.taskId, schemaVersion: '1.0', taskRoot: created.taskRoot, stageId: validationStage.id,
       runId: packageRun, capability: 'validation', operation: 'validation.verify', inputs: [artifactRef(manifest)],
@@ -198,8 +204,7 @@ describe('offline DSH plugin golden path', () => {
     } satisfies ScopedWorkerRequest, new AbortController().signal) as { status: string; artifacts: ArtifactRecord[] }
     expect(validationResponse.status, JSON.stringify(validationResponse)).toBe('ok')
     const validation = validationResponse.artifacts.find(artifact => artifact.mediaType === 'application/vnd.da.validation+json')!
-    await record(store, events, event(requirement.taskId, sequence++, 'artifact.published', { artifact: validation }, validationStage.id, 'event-validation'))
-    await record(store, events, event(requirement.taskId, sequence++, 'stage.completed', {}, validationStage.id, 'event-validation'))
+    await synchronize(store, events, requirement.taskId)
 
     const publishStage = revised.stages.find(stage => stage.operation === 'delivery.publish')!
     const publishRun = 'event-publish'

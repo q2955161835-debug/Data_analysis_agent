@@ -145,7 +145,7 @@ function artifactRecord(value: unknown): ArtifactRecord {
 export function project(eventValues: Iterable<WorkflowEvent>): WorkflowState {
   let state: WorkflowState | undefined
   const eventIds = new Set<string>()
-  const startedRunIds = new Map<string, string>()
+  const startedRunIds = new Map<string, Set<string>>()
 
   for (const eventValue of eventValues) {
     const event = parseWorkflowEvent(eventValue)
@@ -231,18 +231,19 @@ export function project(eventValues: Iterable<WorkflowEvent>): WorkflowState {
         }
         const stage = requireStage(state, event)
         assertStatus(event, stage, ['pending'])
+        const priorRuns = startedRunIds.get(event.stageId!) ?? new Set<string>()
         if (
           stage.activeRunId === event.runId
           || stage.completedRunId === event.runId
-          || startedRunIds.has(event.runId)
+          || priorRuns.has(event.runId)
         ) {
-          workflowError('WORKFLOW_RUN_ID_REUSED', 'each stage attempt requires a new runId', {
+          workflowError('WORKFLOW_RUN_ID_REUSED', 'each stage attempt requires a stage-unique runId', {
             stageId: event.stageId,
             runId: event.runId,
-            previousStageId: startedRunIds.get(event.runId),
           })
         }
-        startedRunIds.set(event.runId, event.stageId!)
+        priorRuns.add(event.runId)
+        startedRunIds.set(event.stageId!, priorRuns)
         state.stages[event.stageId!] = {
           status: 'running',
           attempts: stage.attempts + 1,

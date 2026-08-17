@@ -1,0 +1,479 @@
+import { spawn } from 'node:child_process'
+import { createHash, randomUUID } from 'node:crypto'
+import { cp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { existsSync, readFileSync } from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+
+import { compatibilityChildEnvironment } from './compat-environment.mjs'
+
+
+const PROJECT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+const PROFILE_NAME = 'data-analysis-headless'
+const PROFILE_IDENTITY = '@data-analysis-agent/live-headless-profile'
+const DEFAULT_MAX_MODEL_CALLS = 4
+const DEFAULT_MAX_TOKENS = 512
+const DEFAULT_TIMEOUT_MS = 180_000
+const WORKER_TIMEOUT_SECONDS = 90
+const WORKER_MAX_OUTPUT_BYTES = 2_000_000
+const PROJECT_PACKAGES = [
+  ['@data-analysis-agent/contracts', 'packages/contracts'],
+  ['@data-analysis-agent/workspace', 'packages/workspace'],
+  ['@data-analysis-agent/harness-adapter', 'packages/harness-adapter'],
+  ['@data-analysis-agent/workflow-core', 'packages/workflow-core'],
+  ['@data-analysis-agent/policies', 'packages/policies'],
+  ['@data-analysis-agent/skills-runtime', 'packages/skills-runtime'],
+  ['@data-analysis-agent/tools', 'packages/tools'],
+  ['@data-analysis-agent/profile', 'packages/profile-data-analysis'],
+]
+const TEST_LIMITS_PACKAGE = '@data-analysis-agent/live-headless-limits'
+const HARNESS_PACKAGES = [
+  '@deepseek-ai/dsh', '@deepseek-ai/dsh-base', '@deepseek-ai/dsh-headless',
+  '@deepseek-ai/dsh-credentials', '@deepseek-ai/dsh-invariants', '@deepseek-ai/dsh-llm', '@deepseek-ai/dsh-llm-deepseek',
+  '@deepseek-ai/dsh-session', '@deepseek-ai/dsh-skill', '@deepseek-ai/dsh-tools', '@deepseek-ai/dsh-user-approval',
+]
+const DEFAULT_HARNESS_DEPENDENCIES = {
+  '@deepseek-ai/cordis': '4.0.1',
+  ...Object.fromEntries(HARNESS_PACKAGES.map(name => [name, '0.1.0-rc.6'])),
+}
+const LOCAL_PACKAGE_DIRECTORIES = {
+  workspace: 'packages/workspace',
+  'workflow-core': 'packages/workflow-core',
+}
+
+
+function fail(code) { throw new Error(code) }
+
+export function stableLiveFailureCode(error) {
+  const message = error instanceof Error ? error.message : ''
+  return /^LIVE_HEADLESS_[A-Z0-9_]+$/u.test(message) ? message : 'LIVE_HEADLESS_FAILED'
+}
+
+function positiveInteger(value, code, maximum) {
+  if (typeof value !== 'string' || !/^[1-9]\d*$/u.test(value)) fail(code)
+  const parsed = Number(value)
+  if (!Number.isSafeInteger(parsed) || parsed > maximum) fail(code)
+  return parsed
+}
+
+function contained(root, candidate) {
+  const relative = path.relative(root, candidate)
+  return relative === '' || (!relative.startsWith(`..${path.sep}`) && relative !== '..' && !path.isAbsolute(relative))
+}
+
+function normalizedFileReference(value) {
+  if (typeof value !== 'string' || value.trim() === '' || value.includes('workspace:')) fail('LIVE_HEADLESS_TARBALL_INVALID')
+  return `file:${value.replaceAll('\\', '/')}`
+}
+
+function rootVersions(rootManifest) {
+  const declared = rootManifest?.devDependencies
+  if (typeof declared !== 'object' || declared === null) return { ...DEFAULT_HARNESS_DEPENDENCIES }
+  const dependencies = {}
+  for (const packageName of ['@deepseek-ai/cordis', ...HARNESS_PACKAGES]) {
+    const version = declared[packageName]
+    if (typeof version !== 'string' || version.includes('workspace:')) fail('LIVE_HEADLESS_HARNESS_VERSION_MISSING')
+    dependencies[packageName] = version
+  }
+  return dependencies
+}
+
+export function localPackageModuleUrl(name) {
+  const directory = LOCAL_PACKAGE_DIRECTORIES[name]
+  if (directory === undefined) fail('LIVE_HEADLESS_LOCAL_PACKAGE_UNKNOWN')
+  return pathToFileURL(path.join(PROJECT_ROOT, directory, 'dist', 'index.js'))
+}
+
+export function createLiveProfileManifest(artifacts, manifest = undefined) {
+  if (typeof artifacts !== 'object' || artifacts === null || Array.isArray(artifacts)) fail('LIVE_HEADLESS_ARTIFACTS_INVALID')
+  const projectDependencies = Object.fromEntries(Object.entries(artifacts).map(([name, filename]) => [name, normalizedFileReference(filename)]))
+  return {
+    name: PROFILE_IDENTITY,
+    private: true,
+    type: 'module',
+    packageManager: 'pnpm@10.23.0',
+    pnpm: { overrides: projectDependencies },
+    dependencies: { ...projectDependencies, ...rootVersions(manifest) },
+    dsh: {
+      profile: {
+        bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-headless', '@data-analysis-agent/profile'],
+      },
+    },
+  }
+}
+
+export function createLiveProfilePatch() {
+  return [
+    '# Test-only bounded approval and model-call policy. Do not copy to a production Profile.',
+    '- insert:',
+    '    - id: live-headless-limits',
+    `      name: '${TEST_LIMITS_PACKAGE}'`,
+    '',
+  ].join('\n')
+}
+
+function pnpmCommand() { return process.platform === 'win32' ? 'corepack.cmd' : 'corepack' }
+function commandEnvironment(extra = {}) { return { ...compatibilityChildEnvironment(process.env), ...extra } }
+export function createPnpmEnvironment(source = process.env) {
+  const environment = { ...compatibilityChildEnvironment(source) }
+  for (const key of ['APPDATA', 'LOCALAPPDATA', 'USERPROFILE']) {
+    if (typeof source[key] === 'string' && source[key].length > 0) environment[key] = source[key]
+  }
+  return environment
+}
+
+async function runCommand(command, args, { cwd, env, timeoutMs, shell = false }) {
+  return new Promise((resolve, reject) => {
+    let timedOut = false
+    const captureStderr = command === process.execPath
+    const stderr = []
+    let stderrBytes = 0
+    const child = spawn(command, args, {
+      cwd,
+      env,
+      shell,
+      stdio: captureStderr ? ['ignore', 'ignore', 'pipe'] : 'ignore',
+      windowsHide: true,
+    })
+    child.stderr?.on('data', chunk => {
+      if (stderrBytes >= 8192) return
+      const bytes = Buffer.from(chunk)
+      stderr.push(bytes.subarray(0, 8192 - stderrBytes))
+      stderrBytes += bytes.length
+    })
+    const timer = setTimeout(() => { timedOut = true; child.kill() }, timeoutMs)
+    child.once('error', () => { clearTimeout(timer); reject(new Error('LIVE_HEADLESS_COMMAND_START_FAILED')) })
+    child.once('close', code => {
+      clearTimeout(timer)
+      resolve({ code: code ?? 1, timedOut, stderr: Buffer.concat(stderr).toString('utf8') })
+    })
+  })
+}
+
+async function requireCommand(command, args, options, code) {
+  const result = await runCommand(command, args, options)
+  if (result.timedOut) fail(`${code}_TIMEOUT`)
+  if (result.code !== 0) fail(code)
+}
+
+function isoDate() { return new Date().toISOString().slice(0, 10).replaceAll('-', '') }
+function safeRunId() { return `${isoDate()}-${process.pid}-${randomUUID().slice(0, 8)}` }
+function artifactFilename(name, version) { return `${name.slice(1).replaceAll('/', '-')}-${version}.tgz` }
+
+async function artifactMap(artifactsRoot) {
+  const result = {}
+  for (const [name, directory] of PROJECT_PACKAGES) {
+    const packageManifest = JSON.parse(await readFile(path.join(PROJECT_ROOT, directory, 'package.json'), 'utf8'))
+    const filename = path.join(artifactsRoot, artifactFilename(name, packageManifest.version))
+    if (!existsSync(filename)) fail('LIVE_HEADLESS_TARBALL_MISSING')
+    result[name] = filename
+  }
+  for (const [name, directory] of [[TEST_LIMITS_PACKAGE, 'headless-limits']]) {
+    const fixtureManifest = JSON.parse(await readFile(path.join(PROJECT_ROOT, 'tests', 'fixtures', 'live', directory, 'package.json'), 'utf8'))
+    const fixture = path.join(artifactsRoot, artifactFilename(name, fixtureManifest.version))
+    if (!existsSync(fixture)) fail('LIVE_HEADLESS_TARBALL_MISSING')
+    result[name] = fixture
+  }
+  return result
+}
+
+async function buildTarballs(runRoot) {
+  const artifactsRoot = path.join(runRoot, 'artifacts')
+  await mkdir(artifactsRoot, { recursive: true })
+  const userConfig = path.join(runRoot, 'pnpm-userconfig.cjs')
+  await writeFile(userConfig, 'registry=https://registry.npmjs.org/\n', { encoding: 'utf8', flag: 'wx' })
+  const options = { cwd: PROJECT_ROOT, env: createPnpmEnvironment(), timeoutMs: DEFAULT_TIMEOUT_MS, shell: process.platform === 'win32' }
+  await requireCommand(pnpmCommand(), ['pnpm', `--config.userconfig=${userConfig}`, 'build'], options, 'LIVE_HEADLESS_BUILD_FAILED')
+  const filters = PROJECT_PACKAGES.flatMap(([name]) => ['--filter', name])
+  await requireCommand(pnpmCommand(), ['pnpm', `--config.userconfig=${userConfig}`, ...filters, 'pack', '--pack-destination', artifactsRoot], options, 'LIVE_HEADLESS_PACK_FAILED')
+  for (const fixture of ['headless-limits']) {
+    const fixtureRoot = path.join(PROJECT_ROOT, 'tests', 'fixtures', 'live', fixture)
+    await requireCommand(pnpmCommand(), ['pnpm', '--dir', fixtureRoot, 'pack', '--pack-destination', artifactsRoot], options, 'LIVE_HEADLESS_FIXTURE_PACK_FAILED')
+  }
+  return artifactMap(artifactsRoot)
+}
+
+function taskPlan(taskId) {
+  const input = { path: 'input/data.csv', mediaType: 'text/csv' }
+  return {
+    schemaVersion: '1.0', taskId, planVersion: 1,
+    stages: [
+      { id: 'S001-quality-profile', capability: 'quality', operation: 'quality.profile', dependsOn: [], skills: ['data-quality-provenance'], inputs: [input], outputs: [], risks: ['external_code', 'read', 'write'], acceptance: [] },
+      { id: 'S002-statistics-descriptive', capability: 'statistics', operation: 'statistics.descriptive', dependsOn: ['S001-quality-profile'], skills: ['statistical-analysis'], inputs: [input], outputs: [], risks: ['external_code', 'read', 'write'], acceptance: [] },
+    ],
+  }
+}
+
+function workflowEvent(taskId, type, payload, runId = 'live-plan-v1') {
+  return { schemaVersion: '1.0', eventId: randomUUID(), taskId, runId, type, occurredAt: new Date().toISOString(), payload }
+}
+
+async function prepareTask(runRoot) {
+  const workspaceRoot = path.join(runRoot, 'workspace')
+  const { createTask } = await import(localPackageModuleUrl('workspace').href)
+  const { EventStore, PlanStore } = await import(localPackageModuleUrl('workflow-core').href)
+  const { taskId, taskRoot } = await createTask({ workspaceRoot, date: isoDate(), slug: 'live-headless', title: 'Live Headless Worker Evidence' })
+  await cp(path.join(PROJECT_ROOT, 'tests', 'fixtures', 'live', 'small-analysis-task', 'input', 'data.csv'), path.join(taskRoot, 'input', 'data.csv'), { force: false, errorOnExist: true })
+  const plan = taskPlan(taskId)
+  await new PlanStore(taskRoot).append(plan, 'controlled live Headless fixture')
+  const events = new EventStore(taskRoot)
+  await events.append(workflowEvent(taskId, 'plan.proposed', { plan }))
+  await events.append(workflowEvent(taskId, 'plan.approved', { requestId: 'live-plan-approval-v1', actor: 'live-headless-runner' }))
+  return { workspaceRoot, taskId, taskRoot }
+}
+
+function isOwnProfile(profileDir) {
+  const manifest = path.join(profileDir, 'package.json')
+  if (!existsSync(manifest)) return false
+  try { return JSON.parse(readFileSync(manifest, 'utf8')).name === PROFILE_IDENTITY } catch { return false }
+}
+
+async function writeProfile(profileDir, artifacts) {
+  const rootManifest = JSON.parse(await readFile(path.join(PROJECT_ROOT, 'package.json'), 'utf8'))
+  const externalArtifacts = Object.fromEntries(Object.entries(artifacts).map(([name, filename]) => [name, path.relative(profileDir, filename)]))
+  await writeFile(path.join(profileDir, 'package.json'), `${JSON.stringify(createLiveProfileManifest(externalArtifacts, rootManifest), null, 2)}\n`, { encoding: 'utf8', flag: 'wx' })
+  await writeFile(path.join(profileDir, 'cordis.patch.yml'), createLiveProfilePatch(), { encoding: 'utf8', flag: 'wx' })
+  await writeFile(path.join(profileDir, 'pnpm-workspace.yaml'), 'packages:\n  - .\n', { encoding: 'utf8', flag: 'wx' })
+}
+
+async function installProfile(dshHome, artifacts, runRoot) {
+  const profilesRoot = path.resolve(dshHome, 'profiles')
+  const profileDir = path.resolve(profilesRoot, PROFILE_NAME)
+  if (!contained(profilesRoot, profileDir)) fail('LIVE_HEADLESS_PROFILE_PATH_INVALID')
+  if (existsSync(profileDir)) fail('LIVE_HEADLESS_PROFILE_EXISTS')
+  await mkdir(profilesRoot, { recursive: true })
+  try { await mkdir(profileDir) } catch { fail('LIVE_HEADLESS_PROFILE_EXISTS') }
+  try {
+    await writeProfile(profileDir, artifacts)
+    await requireCommand(pnpmCommand(), ['pnpm', `--config.userconfig=${path.join(runRoot, 'pnpm-userconfig.cjs')}`, 'install', '--offline', '--ignore-workspace', '--lockfile=false', '--ignore-scripts', '--config.link-workspace-packages=false'], {
+      cwd: profileDir, env: createPnpmEnvironment(), timeoutMs: DEFAULT_TIMEOUT_MS, shell: process.platform === 'win32',
+    }, 'LIVE_HEADLESS_PROFILE_INSTALL_FAILED')
+    return profileDir
+  } catch (error) {
+    if (isOwnProfile(profileDir)) await rm(profileDir, { recursive: true, force: true })
+    throw error
+  }
+}
+
+async function sessionPaths(sessionsRoot) {
+  if (!existsSync(sessionsRoot)) return new Set()
+  const paths = new Set()
+  const visit = async root => {
+    for (const entry of await readdir(root, { withFileTypes: true })) {
+      const filename = path.join(root, entry.name)
+      if (entry.isDirectory()) await visit(filename)
+      else if (entry.isFile() && entry.name.endsWith('.jsonl')) paths.add(filename)
+    }
+  }
+  await visit(sessionsRoot)
+  return paths
+}
+
+function numberValue(value) { return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : 0 }
+function record(value) { return typeof value === 'object' && value !== null && !Array.isArray(value) ? value : undefined }
+
+function summarizeSession(events, sessionFile) {
+  const eventTypes = new Set(); let workerCalls = 0; let toolResults = 0; let approvalsAsked = 0; let approvalsDecided = 0; let assistantMessages = 0; let turns = 0
+  const usage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0 }
+  const models = new Set()
+  for (const event of events) {
+    if (typeof event?.type !== 'string') continue
+    eventTypes.add(event.type); const data = record(event.data)
+    if (event.type === 'turn/start') turns += 1
+    if (event.type === 'tool/call' && data?.name === 'worker_run') workerCalls += 1
+    if (event.type === 'tool/result') toolResults += 1
+    if (event.type === 'approval/asked') approvalsAsked += 1
+    if (event.type === 'approval/decided') approvalsDecided += 1
+    if (event.type === 'assistant/message') {
+      assistantMessages += 1
+      const message = record(data?.message); const source = record(message?.source)
+      if (typeof source?.provider === 'string' && typeof source?.model === 'string') models.add(`${source.provider}/${source.model}`)
+      const eventUsage = record(data?.usage)
+      for (const key of Object.keys(usage)) usage[key] += numberValue(eventUsage?.[key])
+    }
+  }
+  return { sessionId: path.basename(sessionFile, path.extname(sessionFile)), eventTypes: [...eventTypes].sort(), workerCalls, toolResults, approvalsAsked, approvalsDecided, assistantMessages, turns, models: [...models].sort(), tokenUsage: usage }
+}
+
+async function readNewSession(before, sessionsRoot) {
+  const after = await sessionPaths(sessionsRoot)
+  const created = [...after].filter(filename => !before.has(filename))
+  if (created.length !== 1) fail('LIVE_HEADLESS_SESSION_EVIDENCE_MISSING')
+  const { decodeStorageRecord } = await import('@deepseek-ai/dsh-session')
+  const lines = (await readFile(created[0], 'utf8')).split('\n').filter(Boolean); const events = []
+  try { for (const line of lines) events.push(...decodeStorageRecord(JSON.parse(line))) } catch { fail('LIVE_HEADLESS_SESSION_DECODE_FAILED') }
+  return { summary: summarizeSession(events, created[0]), sessionFile: created[0] }
+}
+
+async function workflowEvidence(taskId, taskRoot) {
+  const { EventStore, project } = await import(localPackageModuleUrl('workflow-core').href); const events = []
+  for await (const event of new EventStore(taskRoot).read(taskId)) events.push(event)
+  const state = project(events); const requiredStages = ['S001-quality-profile', 'S002-statistics-descriptive']
+  if (requiredStages.some(stageId => state.stages[stageId]?.status !== 'completed')) fail('LIVE_HEADLESS_WORKFLOW_INCOMPLETE')
+  if (state.artifacts.length === 0) fail('LIVE_HEADLESS_ARTIFACT_EVIDENCE_MISSING')
+  const artifactHashes = []
+  for (const artifact of state.artifacts) {
+    const filename = path.resolve(taskRoot, artifact.path)
+    if (!contained(taskRoot, filename) || !existsSync(filename)) fail('LIVE_HEADLESS_ARTIFACT_UNREADABLE')
+    const digest = createHash('sha256').update(await readFile(filename)).digest('hex')
+    if (digest !== artifact.sha256) fail('LIVE_HEADLESS_ARTIFACT_HASH_MISMATCH')
+    artifactHashes.push(artifact.sha256)
+  }
+  return { eventTypes: [...new Set(events.map(event => event.type))].sort(), completedStages: requiredStages, artifactSha256: artifactHashes.sort() }
+}
+
+function assertSessionEvidence(summary) {
+  const required = ['turn/start', 'turn/end', 'assistant/message', 'tool/call', 'tool/result', 'approval/asked', 'approval/decided']
+  if (required.some(type => !summary.eventTypes.includes(type))) fail('LIVE_HEADLESS_SESSION_EVIDENCE_MISSING')
+  if (summary.workerCalls < 2 || summary.toolResults < 2 || summary.approvalsAsked < 2 || summary.approvalsDecided < 2) fail('LIVE_HEADLESS_SESSION_EVIDENCE_MISSING')
+  if (!summary.models.includes('deepseek-official/deepseek-v4-flash')) fail('LIVE_HEADLESS_MODEL_EVIDENCE_MISSING')
+}
+
+export function classifyDshFailure(stderr) {
+  if (/MISSING_CREDENTIAL|CREDENTIAL.*(?:MISSING|UNAVAILABLE)|NO_CREDENTIAL/iu.test(stderr)) {
+    return 'LIVE_HEADLESS_CREDENTIAL_UNAVAILABLE'
+  }
+  if (/UNSUPPORTED_SCHEMA|unsupported (?:JSON )?schema|not a supported keyword|subset: type\/oneOf\/properties/iu.test(stderr)) {
+    return 'LIVE_HEADLESS_DSH_UNSUPPORTED_SCHEMA'
+  }
+  if (/Required Harness capabilities are missing|HARNESS_CAPABILITY_MISSING/iu.test(stderr)) {
+    return 'LIVE_HEADLESS_HARNESS_CAPABILITY_MISSING'
+  }
+  if (/waiting for (?:service|services)|unresolved services/iu.test(stderr)) {
+    return 'LIVE_HEADLESS_DSH_UNRESOLVED_SERVICES'
+  }
+  if (/no agent factory|NO_FACTORY/iu.test(stderr)) return 'LIVE_HEADLESS_DSH_NO_AGENT_FACTORY'
+  if (/agentDefaultModel|default model|model selection/iu.test(stderr)) return 'LIVE_HEADLESS_DSH_DEFAULT_MODEL_INVALID'
+  if (/session (?:persistence|prepare|storage)|session persistence is not configured/iu.test(stderr)) {
+    return 'LIVE_HEADLESS_DSH_SESSION_PREPARE_FAILED'
+  }
+  if (/system[- ]prompt|systemPrompt|prompt assembly/iu.test(stderr)) {
+    return 'LIVE_HEADLESS_DSH_SYSTEM_PROMPT_ASSEMBLY_FAILED'
+  }
+  if (/tool parameters|parameters.*lossless|lossless JSON/iu.test(stderr)) {
+    return 'LIVE_HEADLESS_DSH_TOOL_PARAMETERS_INVALID'
+  }
+  if (/Cannot find (?:package|module)|ERR_MODULE_NOT_FOUND/iu.test(stderr)) {
+    return 'LIVE_HEADLESS_DSH_PROFILE_RESOLUTION_FAILED'
+  }
+  if (/plugin\(s\) failed to load/iu.test(stderr)) return 'LIVE_HEADLESS_DSH_PLUGIN_LOAD_FAILED'
+  if (/did not activate/iu.test(stderr)) return 'LIVE_HEADLESS_DSH_PLUGIN_ACTIVATION_FAILED'
+  if (/PROFILE_(?:WORKSPACE_ROOT|PROJECT_ROOT|TASK)_/u.test(stderr)) return 'LIVE_HEADLESS_PROFILE_RUNTIME_CONFIG_INVALID'
+  if (/failed to (?:read|parse) (?:patch|profile manifest)|profile bundle/iu.test(stderr)) {
+    return 'LIVE_HEADLESS_DSH_PROFILE_PATCH_INVALID'
+  }
+  if (/cordis|bundle|profile|patch/iu.test(stderr)) return 'LIVE_HEADLESS_DSH_PROFILE_BOOT_FAILED'
+  return 'LIVE_HEADLESS_DSH_FAILED'
+}
+
+export function profileCompositionPreflightArgs() {
+  return ['--profile', PROFILE_NAME, '--dump-config']
+}
+
+function dshChildEnvironment(extra) {
+  const environment = createPnpmEnvironment(process.env)
+  Object.assign(environment, extra)
+  delete environment.DEEPSEEK_API_KEY
+  delete environment.DEEPSEEK_BASE_URL
+  return environment
+}
+
+async function runProfileCompositionPreflight(profileDir, dshHome) {
+  const executable = path.join(profileDir, 'node_modules', '@deepseek-ai', 'dsh', 'lib', 'bin.js')
+  if (!existsSync(executable)) fail('LIVE_HEADLESS_DSH_BINARY_MISSING')
+  const result = await runCommand(process.execPath, [executable, ...profileCompositionPreflightArgs()], {
+    cwd: profileDir,
+    env: dshChildEnvironment({ DSH_HOME: dshHome, DSH_TELEMETRY_DISABLED: '1' }),
+    timeoutMs: 30_000,
+  })
+  if (result.timedOut) fail('LIVE_HEADLESS_PROFILE_COMPOSITION_TIMEOUT')
+  if (result.code !== 0) fail('LIVE_HEADLESS_PROFILE_COMPOSITION_FAILED')
+}
+
+
+function livePrompt({ taskId, taskRoot }) {
+  return [
+    'Execute only this controlled data-analysis test. Do not use shell, filesystem, web, planning, delivery, or any tool other than worker_run.',
+    'Call worker_run exactly twice, sequentially, using the exact approved payloads below. Do not invent a third call.',
+    `First: taskId=${taskId}; taskRoot=${taskRoot}; stageId=S001-quality-profile; runId=live-quality-001; capability=quality; operation=quality.profile; inputs=[{path:input/data.csv,mediaType:text/csv}]; parameters={fields:[{name:record_id,logicalType:identifier,nullable:false},{name:segment,logicalType:category,nullable:false},{name:revenue,logicalType:number,nullable:false},{name:orders,logicalType:integer,nullable:false}],rules:[{field:record_id,kind:unique,args:{}}]}; outputDir=work/live/quality; limits={timeoutSeconds:${WORKER_TIMEOUT_SECONDS},maxOutputBytes:${WORKER_MAX_OUTPUT_BYTES}}.`,
+    `Second: taskId=${taskId}; taskRoot=${taskRoot}; stageId=S002-statistics-descriptive; runId=live-statistics-001; capability=statistics; operation=statistics.descriptive; inputs=[{path:input/data.csv,mediaType:text/csv}]; parameters={fields:[revenue,orders]}; outputDir=work/live/statistics; limits={timeoutSeconds:${WORKER_TIMEOUT_SECONDS},maxOutputBytes:${WORKER_MAX_OUTPUT_BYTES}}.`,
+    'After the two successful tool results, reply with a one-sentence completion note.',
+  ].join('\n')
+}
+
+async function runHeadless(profileDir, dshHome, task, limits) {
+  const executable = path.join(profileDir, 'node_modules', '@deepseek-ai', 'dsh', 'lib', 'bin.js')
+  if (!existsSync(executable)) fail('LIVE_HEADLESS_DSH_BINARY_MISSING')
+  const environment = dshChildEnvironment({
+    DSH_HOME: dshHome,
+    DA_WORKSPACE_ROOT: task.workspaceRoot,
+    DA_PROJECT_ROOT: PROJECT_ROOT,
+    DA_PYTHON: path.join(PROJECT_ROOT, '.venv', 'Scripts', 'python.exe'),
+    DA_LIVE_MAX_MODEL_CALLS: String(limits.maxModelCalls),
+    DA_LIVE_MAX_TOKENS: String(limits.maxTokens),
+    DSH_TELEMETRY_DISABLED: '1',
+  })
+  const result = await runCommand(process.execPath, [executable, '--profile', PROFILE_NAME, livePrompt(task)], { cwd: task.taskRoot, env: environment, timeoutMs: DEFAULT_TIMEOUT_MS })
+  if (result.timedOut) fail('LIVE_HEADLESS_DSH_TIMEOUT')
+  if (result.code !== 0) fail(classifyDshFailure(result.stderr))
+}
+
+async function writeReport(runRoot, report) { await writeFile(path.join(runRoot, 'report.json'), `${JSON.stringify(report, null, 2)}\n`, { encoding: 'utf8', flag: 'wx' }) }
+
+export function parseLiveHeadlessOptions(argv) {
+  const options = { maxModelCalls: DEFAULT_MAX_MODEL_CALLS, maxTokens: DEFAULT_MAX_TOKENS, timeoutMs: DEFAULT_TIMEOUT_MS }
+  for (let index = 0; index < argv.length; index += 1) {
+    const flag = argv[index]; const value = argv[index + 1]
+    if (value === undefined || value.startsWith('--')) fail('LIVE_HEADLESS_ARGUMENT_VALUE_REQUIRED')
+    if (flag === '--max-model-calls') options.maxModelCalls = positiveInteger(value, 'LIVE_HEADLESS_MODEL_CALL_LIMIT_INVALID', DEFAULT_MAX_MODEL_CALLS)
+    else if (flag === '--max-tokens') options.maxTokens = positiveInteger(value, 'LIVE_HEADLESS_TOKEN_LIMIT_INVALID', DEFAULT_MAX_TOKENS)
+    else if (flag === '--timeout-ms') options.timeoutMs = positiveInteger(value, 'LIVE_HEADLESS_TIMEOUT_INVALID', DEFAULT_TIMEOUT_MS)
+    else fail('LIVE_HEADLESS_ARGUMENT_INVALID')
+    index += 1
+  }
+  return options
+}
+
+export function assertLiveHeadlessGate(options, environment = process.env) {
+  if (environment.DA_RUN_LIVE_HEADLESS !== '1') fail('LIVE_HEADLESS_OPT_IN_REQUIRED')
+  if (typeof environment.DSH_HOME !== 'string' || !path.isAbsolute(environment.DSH_HOME)) fail('LIVE_HEADLESS_DSH_HOME_REQUIRED')
+  return { maxModelCalls: options.maxModelCalls, maxTokens: options.maxTokens, timeoutMs: options.timeoutMs }
+}
+
+async function main() {
+  const options = assertLiveHeadlessGate(parseLiveHeadlessOptions(process.argv.slice(2)))
+  const configuredDshHome = path.resolve(process.env.DSH_HOME); const runRoot = path.join(PROJECT_ROOT, 'try', 'live-headless', safeRunId())
+  const dshHome = configuredDshHome
+  await mkdir(path.dirname(runRoot), { recursive: true }); await mkdir(runRoot, { recursive: false }); const startedAt = Date.now(); let profileDir; let phase = 'tarball-build'
+  try {
+    const artifacts = await buildTarballs(runRoot); phase = 'task-prepare'; const task = await prepareTask(runRoot)
+    const before = await sessionPaths(path.join(dshHome, 'sessions'))
+    phase = 'profile-install'; profileDir = await installProfile(dshHome, artifacts, runRoot)
+    phase = 'profile-composition-preflight'
+    await runProfileCompositionPreflight(profileDir, dshHome)
+    phase = 'headless-task'
+    await runHeadless(profileDir, dshHome, task, options)
+    phase = 'evidence-readback'
+    const session = await readNewSession(before, path.join(dshHome, 'sessions')); const workflow = await workflowEvidence(task.taskId, task.taskRoot)
+    assertSessionEvidence(session.summary)
+    const report = { schemaVersion: '1.0', outcome: 'passed', profile: PROFILE_NAME, model: 'deepseek-official/deepseek-v4-flash', limits: options, durationMs: Date.now() - startedAt, session: session.summary, workflow, deferred: ['LIVE_HEADLESS_REJECT_THEN_NEW_REQUEST_ID_RECOVERY_DEFERRED_TO_TASK5'] }
+    await writeReport(runRoot, report); process.stdout.write(`${JSON.stringify(report)}\n`)
+  } catch (error) {
+    await writeReport(runRoot, {
+      schemaVersion: '1.0',
+      outcome: 'failed',
+      profile: PROFILE_NAME,
+      limits: options,
+      durationMs: Date.now() - startedAt,
+      failureCode: stableLiveFailureCode(error),
+      phase,
+    }).catch(() => {})
+    throw error
+  } finally {
+    if (profileDir !== undefined && isOwnProfile(profileDir)) await rm(profileDir, { recursive: true, force: true })
+  }
+}
+
+if (process.argv[1] !== undefined && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
+  main().catch(error => { process.stderr.write(`${stableLiveFailureCode(error)}\n`); process.exitCode = 2 })
+}

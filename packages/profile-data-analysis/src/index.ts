@@ -127,7 +127,12 @@ export async function apply(context: unknown): Promise<Disposer> {
       allowedRiskClasses: ['read', 'network', 'write', 'destructive', 'external_code'] satisfies RiskClass[],
     })
     disposers.push(() => installedSkills.dispose())
-    disposers.push(installDataAnalysisTools(bridge, { executeWorker, taskRootFor, getState }))
+    disposers.push(installDataAnalysisTools(bridge, {
+      executeWorker,
+      taskRootFor,
+      getState,
+      appendWorkflowEvent: event => new EventStore(taskRootFor(event.taskId)).append(event),
+    }))
     // Task 10 consumes the same stable event seam for pause/resume and fork orchestration.
     disposers.push(bridge.observeSessionEvent(() => {}))
   } catch (error) {

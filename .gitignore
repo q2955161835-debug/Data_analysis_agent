@@ -33,6 +33,8 @@ Thumbs.db
 try/*.tmp
 try/compat/*
 !try/compat/README.md
+try/live-headless/
+task-3-report.md
 *.log
 .worktrees/
 .dsh/

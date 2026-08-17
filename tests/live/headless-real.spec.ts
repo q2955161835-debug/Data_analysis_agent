@@ -1,0 +1,110 @@
+import { describe, expect, test } from 'vitest'
+
+import {
+  assertLiveHeadlessGate,
+  createPnpmEnvironment,
+  createLiveProfileManifest,
+  createLiveProfilePatch,
+  classifyDshFailure,
+  localPackageModuleUrl,
+  profileCompositionPreflightArgs,
+  parseLiveHeadlessOptions,
+  stableLiveFailureCode,
+} from '../../scripts/live-headless.mjs'
+
+
+describe('live Headless runner safety boundary', () => {
+  test('requires an explicit live opt-in and exposes only bounded public options', () => {
+    const credentialVariable = ['DEEPSEEK', 'API', 'KEY'].join('_')
+    const options = parseLiveHeadlessOptions([])
+    expect(() => assertLiveHeadlessGate(options, {
+      DSH_HOME: 'D:\\29551\\deepseek-harness',
+      [credentialVariable]: 'live-headless-secret-sentinel',
+    })).toThrow('LIVE_HEADLESS_OPT_IN_REQUIRED')
+
+    const gated = assertLiveHeadlessGate(options, {
+      DA_RUN_LIVE_HEADLESS: '1',
+      DSH_HOME: 'D:\\29551\\deepseek-harness',
+      [credentialVariable]: 'live-headless-secret-sentinel',
+    })
+    expect(gated).toEqual({ maxModelCalls: 4, maxTokens: 512, timeoutMs: 180_000 })
+    expect(JSON.stringify(gated)).not.toContain('live-headless-secret-sentinel')
+  })
+
+  test.each([
+    [['--max-model-calls', '0'], 'LIVE_HEADLESS_MODEL_CALL_LIMIT_INVALID'],
+    [['--max-tokens', '0'], 'LIVE_HEADLESS_TOKEN_LIMIT_INVALID'],
+    [['--timeout-ms', '0'], 'LIVE_HEADLESS_TIMEOUT_INVALID'],
+  ])('rejects invalid live limit %j with a stable code', (argv, code) => {
+    expect(() => parseLiveHeadlessOptions(argv)).toThrow(code)
+  })
+
+  test('builds an external-profile manifest from local tarballs without workspace references', () => {
+    const manifest = createLiveProfileManifest({
+      '@data-analysis-agent/contracts': '..\\artifacts\\contracts.tgz',
+      '@data-analysis-agent/profile': '..\\artifacts\\profile.tgz',
+      '@data-analysis-agent/live-headless-limits': '..\\artifacts\\limits.tgz',
+    })
+
+    expect(manifest.dsh.profile.bundles).toEqual([
+      '@deepseek-ai/dsh-base',
+      '@deepseek-ai/dsh-headless',
+      '@data-analysis-agent/profile',
+    ])
+    expect(manifest.dependencies['@data-analysis-agent/profile']).toBe('file:../artifacts/profile.tgz')
+    expect(manifest.dependencies['@data-analysis-agent/live-headless-limits']).toBe('file:../artifacts/limits.tgz')
+    expect(manifest.dependencies['@deepseek-ai/dsh-credentials']).toBe('0.1.0-rc.6')
+    expect(manifest.dependencies['@deepseek-ai/dsh-llm-deepseek']).toBe('0.1.0-rc.6')
+    expect(manifest.dependencies['@deepseek-ai/dsh-invariants']).toBe('0.1.0-rc.6')
+    expect(JSON.stringify(manifest)).not.toContain('workspace:')
+  })
+
+  test('resolves runner-only workspace imports from the built local package output', () => {
+    expect(localPackageModuleUrl('workspace').href).toMatch(/packages\/workspace\/dist\/index\.js$/u)
+    expect(localPackageModuleUrl('workflow-core').protocol).toBe('file:')
+  })
+
+  test('keeps only cache-location variables needed by offline pnpm and excludes credentials', () => {
+    const credentialVariable = ['DEEPSEEK', 'API', 'KEY'].join('_')
+    const environment = createPnpmEnvironment({
+      PATH: 'safe-path',
+      LOCALAPPDATA: 'C:\\Users\\example\\AppData\\Local',
+      [credentialVariable]: 'live-headless-secret-sentinel',
+    })
+    expect(environment.LOCALAPPDATA).toBe('C:\\Users\\example\\AppData\\Local')
+    expect(environment[credentialVariable]).toBeUndefined()
+  })
+
+  test('records only stable runner failure codes', () => {
+    expect(stableLiveFailureCode(new Error('LIVE_HEADLESS_DSH_FAILED'))).toBe('LIVE_HEADLESS_DSH_FAILED')
+    expect(stableLiveFailureCode(new Error('provider body must not be retained'))).toBe('LIVE_HEADLESS_FAILED')
+  })
+
+  test('classifies a captured Headless boot failure without retaining its text', () => {
+    expect(classifyDshFailure('Error: Cannot find package @data-analysis-agent/profile')).toBe('LIVE_HEADLESS_DSH_PROFILE_RESOLUTION_FAILED')
+    expect(classifyDshFailure('MISSING_CREDENTIAL')).toBe('LIVE_HEADLESS_CREDENTIAL_UNAVAILABLE')
+    expect(classifyDshFailure('dsh: plugin(s) failed to load: data-analysis-profile')).toBe('LIVE_HEADLESS_DSH_PLUGIN_LOAD_FAILED')
+    expect(classifyDshFailure('PROFILE_WORKSPACE_ROOT_REQUIRED')).toBe('LIVE_HEADLESS_PROFILE_RUNTIME_CONFIG_INVALID')
+    expect(classifyDshFailure('Required Harness capabilities are missing: approvals')).toBe('LIVE_HEADLESS_HARNESS_CAPABILITY_MISSING')
+    expect(classifyDshFailure('waiting for services: approval')).toBe('LIVE_HEADLESS_DSH_UNRESOLVED_SERVICES')
+    expect(classifyDshFailure('parameters.properties.name.minLength is not a supported keyword')).toBe('LIVE_HEADLESS_DSH_UNSUPPORTED_SCHEMA')
+    expect(classifyDshFailure('no agent factory is registered')).toBe('LIVE_HEADLESS_DSH_NO_AGENT_FACTORY')
+    expect(classifyDshFailure('agentDefaultModel current selection failed')).toBe('LIVE_HEADLESS_DSH_DEFAULT_MODEL_INVALID')
+    expect(classifyDshFailure('session persistence is not configured')).toBe('LIVE_HEADLESS_DSH_SESSION_PREPARE_FAILED')
+    expect(classifyDshFailure('system prompt assembly failed')).toBe('LIVE_HEADLESS_DSH_SYSTEM_PROMPT_ASSEMBLY_FAILED')
+    expect(classifyDshFailure('tool parameters must be lossless JSON')).toBe('LIVE_HEADLESS_DSH_TOOL_PARAMETERS_INVALID')
+  })
+
+  test('uses the official dump-config mode as a no-model Profile composition preflight', () => {
+    expect(profileCompositionPreflightArgs()).toEqual([
+      '--profile',
+      'data-analysis-headless',
+      '--dump-config',
+    ])
+  })
+
+  test('patches the external Profile with only its bounded test-only limits plugin', () => {
+    expect(createLiveProfilePatch()).toContain('@data-analysis-agent/live-headless-limits')
+    expect(createLiveProfilePatch()).not.toContain('preflight')
+  })
+})
