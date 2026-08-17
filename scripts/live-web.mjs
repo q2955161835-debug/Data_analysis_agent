@@ -299,6 +299,18 @@ async function copyBlindEntry(sourceRoot, origin, destination, deadline) {
 }
 
 
+async function copyBlindContents(sourceRoot, origin, destination, deadline) {
+  assertSourceBudget(deadline)
+  for (const entry of (await readdir(origin, { withFileTypes: true })).sort((left, right) => left.name.localeCompare(right.name))) {
+    assertSourceBudget(deadline)
+    const sourceEntry = path.join(origin, entry.name)
+    const destinationEntry = path.join(destination, entry.name)
+    if (!contained(sourceRoot, sourceEntry) || !contained(destination, destinationEntry)) fail('LIVE_WEB_SOURCE_PATH_INVALID')
+    await copyBlindEntry(sourceRoot, sourceEntry, destinationEntry, deadline)
+  }
+}
+
+
 export async function copyBlindScope(source, target, scope, deadline) {
   const { sourceRoot } = await sourceFiles(source, deadline)
   assertSourceBudget(deadline)
@@ -692,6 +704,26 @@ export async function stopOwnedProcess(child, timeoutMs = 5_000) {
 }
 
 
+export async function cleanupOwnedLiveWebResources(web, profileDir, timeoutMs = 5_000) {
+  let cleanupFailure
+  if (web !== undefined) {
+    try {
+      await stopOwnedProcess(web.child, timeoutMs)
+    } catch (error) {
+      cleanupFailure = error
+    }
+  }
+  if (profileDir !== undefined && isOwnProfile(profileDir)) {
+    try {
+      await rm(profileDir, { recursive: true, force: true })
+    } catch (error) {
+      if (cleanupFailure === undefined) cleanupFailure = error
+    }
+  }
+  if (cleanupFailure !== undefined) throw cleanupFailure
+}
+
+
 async function startOfficialWeb(profileDir, environment, deadline) {
   const executable = path.join(profileDir, 'node_modules', '@deepseek-ai', 'dsh', 'lib', 'bin.js')
   if (!existsSync(executable)) fail('LIVE_WEB_DSH_BINARY_MISSING')
@@ -771,18 +803,18 @@ function localPackageModuleUrl(name) {
 }
 
 
-async function copyInputIntoTask(stagedRoot, taskRoot) {
+async function copyInputIntoTask(stagedRoot, taskRoot, deadline) {
+  assertSourceBudget(deadline)
   const sourceInput = path.join(stagedRoot, 'input')
   const destinationInput = path.join(taskRoot, 'input')
-  for (const entry of await readdir(sourceInput, { withFileTypes: true })) {
-    await cp(path.join(sourceInput, entry.name), path.join(destinationInput, entry.name), {
-      recursive: entry.isDirectory(), force: false, errorOnExist: true, verbatimSymlinks: true,
-    })
-  }
+  await copyBlindContents(stagedRoot, sourceInput, destinationInput, deadline)
 }
 
 
-async function prepareBlindTask(runRoot, stagedRoot) {
+export async function prepareBlindTask(runRoot, stagedRoot, deadline) {
+  assertSourceBudget(deadline)
+  const { sourceRoot } = await sourceFiles(stagedRoot, deadline)
+  const scope = await blindScopeEntries(sourceRoot, deadline)
   const workspaceRoot = path.join(runRoot, 'workspace')
   const { createTask } = await import(localPackageModuleUrl('workspace').href)
   const { taskId, taskRoot } = await createTask({
@@ -791,15 +823,18 @@ async function prepareBlindTask(runRoot, stagedRoot) {
     slug: 'live-web',
     title: 'Live Web isolated analysis',
   })
-  await copyInputIntoTask(stagedRoot, taskRoot)
+  assertSourceBudget(deadline)
+  await copyInputIntoTask(sourceRoot, taskRoot, deadline)
   const contextRoot = path.join(taskRoot, 'context')
-  await mkdir(contextRoot, { recursive: true })
-  for (const entry of await readdir(stagedRoot, { withFileTypes: true })) {
-    if (entry.name === 'input') continue
-    await cp(path.join(stagedRoot, entry.name), path.join(contextRoot, entry.name), {
-      recursive: entry.isDirectory(), force: false, errorOnExist: true, verbatimSymlinks: true,
-    })
+  await mkdir(contextRoot)
+  for (const entry of scope) {
+    if (entry === 'input') continue
+    const origin = path.join(sourceRoot, entry)
+    const destination = path.join(contextRoot, entry)
+    if (!contained(sourceRoot, origin) || !contained(contextRoot, destination)) fail('LIVE_WEB_SOURCE_PATH_INVALID')
+    await copyBlindEntry(sourceRoot, origin, destination, deadline)
   }
+  assertSourceBudget(deadline)
   return { workspaceRoot, taskId, taskRoot }
 }
 
@@ -899,7 +934,7 @@ async function main() {
       await copyBlindScope(options.archivedProject, blindSource, inspection.scope, deadline)
       if (!manifestsMatch(sourceBefore, await sourceManifest(options.archivedProject, deadline))) fail('LIVE_WEB_SOURCE_MUTATED')
       phase = 'task-prepare'
-      task = await prepareBlindTask(runRoot, blindSource)
+      task = await prepareBlindTask(runRoot, blindSource, deadline)
     }
     phase = 'tarball-build'
     const artifacts = await buildTarballs(runRoot, deadline)
@@ -952,8 +987,7 @@ async function main() {
     }
     throw error
   } finally {
-    if (web !== undefined) await stopOwnedProcess(web.child)
-    if (profileDir !== undefined && isOwnProfile(profileDir)) await rm(profileDir, { recursive: true, force: true })
+    await cleanupOwnedLiveWebResources(web, profileDir)
   }
 }
 

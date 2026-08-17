@@ -1,4 +1,4 @@
-import { access, mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
+import { access, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { EventEmitter } from 'node:events'
 import path from 'node:path'
 import { deflateRawSync } from 'node:zlib'
@@ -12,6 +12,7 @@ import {
   createLiveWebDeadline,
   createLiveWebProfilePatch,
   classifyWebBootFailure,
+  cleanupOwnedLiveWebResources,
   inspectArchivedProject,
   createLiveWebProfileManifest,
   remainingLiveWebBudget,
@@ -19,6 +20,7 @@ import {
   sessionCleanupBlocked,
   parseLiveWebOptions,
   parseOfficialWebUrl,
+  prepareBlindTask,
   profileCompositionPreflightArgs,
   resolveLiveDoctorModel,
   stopOwnedProcess,
@@ -226,6 +228,30 @@ test.describe('live Web runner safety boundary', () => {
     }
   })
 
+  test('prepares a non-surface task using only the already blind-copied input and context scope', async () => {
+    const archive = await temporaryArchive()
+    await mkdir(path.join(archive, 'input'), { recursive: true })
+    await mkdir(path.join(archive, 'work'), { recursive: true })
+    await writeFile(path.join(archive, 'input', 'source.csv'), 'value\n2\n', 'utf8')
+    await writeFile(path.join(archive, 'chat.md'), 'Analyse the source data.', 'utf8')
+    await writeFile(path.join(archive, 'request.txt'), 'Prepare a concise report.', 'utf8')
+    await writeFile(path.join(archive, 'work', 'prior-output.md'), 'Do not inherit this.', 'utf8')
+    const blindRoot = `${archive}-blind-source`
+    const runRoot = `${archive}-run`
+    temporaryRoots.push(blindRoot, runRoot)
+
+    const inspected = await inspectArchivedProject(archive)
+    await copyBlindScope(archive, blindRoot, inspected.scope)
+    const task = await prepareBlindTask(runRoot, blindRoot, createLiveWebDeadline(Date.now(), 60_000))
+
+    await expect(readFile(path.join(task.taskRoot, 'input', 'source.csv'), 'utf8')).resolves.toBe('value\n2\n')
+    await expect(readFile(path.join(task.taskRoot, 'context', 'chat.md'), 'utf8')).resolves.toBe('Analyse the source data.')
+    await expect(readFile(path.join(task.taskRoot, 'context', 'request.txt'), 'utf8')).resolves.toBe('Prepare a concise report.')
+    await expect(access(path.join(task.taskRoot, 'context', 'work', 'prior-output.md'))).rejects.toBeDefined()
+    await expect(access(path.join(task.taskRoot, 'context', 'task.json'))).rejects.toBeDefined()
+    await expect(access(path.join(task.taskRoot, 'context', 'metadata.json'))).rejects.toBeDefined()
+  })
+
   test('applies the shared deadline before source walking, Office inspection, and blind copying', async () => {
     const archive = await temporaryArchive()
     await mkdir(path.join(archive, 'input'), { recursive: true })
@@ -327,6 +353,21 @@ test.describe('live Web runner safety boundary', () => {
       kill() { this.killed = true; return true },
     })
     await expect(stopOwnedProcess(stalled, 1)).rejects.toThrow('LIVE_WEB_OWNED_PROCESS_CLEANUP_FAILED')
+  })
+
+  test('removes the owned Profile even when the owned Web process cleanup fails', async () => {
+    const root = await temporaryArchive()
+    const profile = path.join(root, 'data-analysis-web')
+    await mkdir(profile, { recursive: true })
+    await writeFile(path.join(profile, 'package.json'), JSON.stringify({ name: '@data-analysis-agent/live-web-profile' }), 'utf8')
+    const stalled = Object.assign(new EventEmitter(), {
+      exitCode: null as number | null,
+      kill() { return true },
+    })
+
+    await expect(cleanupOwnedLiveWebResources({ child: stalled }, profile, 1))
+      .rejects.toThrow('LIVE_WEB_OWNED_PROCESS_CLEANUP_FAILED')
+    await expect(access(profile)).rejects.toBeDefined()
   })
 })
 
