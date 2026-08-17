@@ -1,3 +1,8 @@
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { zstdCompressSync } from 'node:zlib'
+
 import { describe, expect, test } from 'vitest'
 
 import { approvalArgsDigest } from '../../packages/policies/src/approval.js'
@@ -16,6 +21,7 @@ import {
   localPackageModuleUrl,
   profileCompositionPreflightArgs,
   parseLiveHeadlessOptions,
+  readNewSession,
   remainingLiveBudget,
   stableLiveFailureCode,
   workerCallDigest,
@@ -187,5 +193,29 @@ describe('live Headless runner safety boundary', () => {
     })
     expect(JSON.stringify(evidence)).not.toContain(privateText)
     expect(JSON.stringify(evidence)).not.toContain('opaque-session-id')
+  })
+
+  test('reads the official RC.6 compressed session artifact', async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'live-headless-session-'))
+    const sessionId = 'session-compressed-evidence'
+    const sessionDirectory = path.join(root, 'project', sessionId)
+    try {
+      await mkdir(sessionDirectory, { recursive: true })
+      const header = JSON.stringify({
+        type: 'session',
+        version: 0,
+        id: sessionId,
+        createdAt: 1,
+        delegationDepth: 0,
+      }) + '\n'
+      await writeFile(path.join(sessionDirectory, 'session.jsonl.zstd'), zstdCompressSync(header))
+
+      const session = await readNewSession(new Set(), root)
+
+      expect(session.summary.sessionId).toBe(sessionId)
+      expect(session.summary.eventTypes).toEqual(['session'])
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
   })
 })

@@ -36,7 +36,7 @@ export function apply(ctx) {
   ctx.on('agent/request', async (_request, next) => {
     modelCalls += 1
     if (modelCalls > maxModelCalls) throw new Error('LIVE_HEADLESS_MODEL_CALL_LIMIT_EXCEEDED')
-    return { ...await next(), maxTokens }
+    return { ...await next(), maxTokens, reasoningEffort: 'off' }
   })
   ctx.on('approval/request', (request, next) => {
     if (request.toolName === 'worker_run' && remainingWorkerApprovalReasons.delete(request.reason)) return 'allowed-once'

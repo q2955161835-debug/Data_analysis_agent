@@ -86,7 +86,7 @@ describe('live Headless test-only limits plugin', () => {
     expect(approval({ toolName: 'pwsh', reason: 'pwsh: destructive' }, () => 'unavailable')).toBe('unavailable')
   })
 
-  test('sets the token cap and blocks before a fifth model request reaches the next listener', async () => {
+  test('disables reasoning, sets the token cap, and blocks before a fifth model request reaches the next listener', async () => {
     const handlers = install()
     const request = handlers.get('agent/request')
     let delegated = 0
@@ -95,7 +95,7 @@ describe('live Headless test-only limits plugin', () => {
       await expect(request({}, async () => {
         delegated += 1
         return { maxTokens: 9 }
-      })).resolves.toEqual({ maxTokens: 512 })
+      })).resolves.toEqual({ maxTokens: 512, reasoningEffort: 'off' })
     }
     await expect(request({}, async () => {
       delegated += 1
@@ -112,8 +112,8 @@ describe('live Headless test-only limits plugin', () => {
       const request = handlers.get('agent/request')
       const next = vi.fn(async () => ({ maxTokens: 99 }))
 
-      await expect(request({}, next)).resolves.toEqual({ maxTokens: 7 })
-      await expect(request({}, next)).resolves.toEqual({ maxTokens: 7 })
+      await expect(request({}, next)).resolves.toEqual({ maxTokens: 7, reasoningEffort: 'off' })
+      await expect(request({}, next)).resolves.toEqual({ maxTokens: 7, reasoningEffort: 'off' })
       await expect(request({}, next)).rejects.toThrow('LIVE_HEADLESS_MODEL_CALL_LIMIT_EXCEEDED')
       expect(next).toHaveBeenCalledTimes(2)
     } finally { vi.unstubAllEnvs() }

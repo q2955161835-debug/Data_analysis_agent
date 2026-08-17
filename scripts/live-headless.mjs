@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { cp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { existsSync, readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
@@ -343,7 +344,7 @@ async function sessionPaths(sessionsRoot) {
     for (const entry of await readdir(root, { withFileTypes: true })) {
       const filename = path.join(root, entry.name)
       if (entry.isDirectory()) await visit(filename)
-      else if (entry.isFile() && entry.name.endsWith('.jsonl')) paths.add(filename)
+      else if (entry.isFile() && (entry.name.endsWith('.jsonl') || entry.name.endsWith('.jsonl.zstd'))) paths.add(filename)
     }
   }
   await visit(sessionsRoot)
@@ -407,15 +408,37 @@ function summarizeSession(events, sessionFile) {
       for (const key of Object.keys(usage)) usage[key] += numberValue(eventUsage?.[key])
     }
   }
-  return { sessionId: path.basename(sessionFile, path.extname(sessionFile)), eventTypes: [...eventTypes].sort(), workerCalls, toolResults, approvalsAsked, approvalsDecided, assistantMessages, turns, models: [...models].sort(), tokenUsage: usage }
+  const artifactName = path.basename(sessionFile)
+  const sessionId = artifactName === 'session.jsonl' || artifactName === 'session.jsonl.zstd'
+    ? path.basename(path.dirname(sessionFile))
+    : artifactName.replace(/\.jsonl(?:\.zstd)?$/u, '')
+  return { sessionId, eventTypes: [...eventTypes].sort(), workerCalls, toolResults, approvalsAsked, approvalsDecided, assistantMessages, turns, models: [...models].sort(), tokenUsage: usage }
 }
 
-async function readNewSession(before, sessionsRoot) {
+async function sessionArtifactText(sessionFile, sessionsRoot) {
+  if (sessionFile.endsWith('.jsonl')) return readFile(sessionFile, 'utf8')
+  if (!sessionFile.endsWith('.jsonl.zstd')) fail('LIVE_HEADLESS_SESSION_DECODE_FAILED')
+  const require = createRequire(import.meta.url)
+  const baseRequire = createRequire(require.resolve('@deepseek-ai/dsh-base/package.json'))
+  const [{ Context }, { SessionId, SessionStore }, persistence] = await Promise.all([
+    import('@deepseek-ai/cordis'),
+    import('@deepseek-ai/dsh-session'),
+    import(pathToFileURL(baseRequire.resolve('@deepseek-ai/dsh-session-persistence-jsonl')).href),
+  ])
+  const context = new Context()
+  new SessionStore(context)
+  const backend = new persistence.JsonlSessionPersistence(context, { root: sessionsRoot, compression: 'zstd' })
+  const artifact = await backend.readRaw(SessionId(path.basename(path.dirname(sessionFile))))
+  if (artifact === undefined) fail('LIVE_HEADLESS_SESSION_DECODE_FAILED')
+  return artifact.content
+}
+
+export async function readNewSession(before, sessionsRoot) {
   const after = await sessionPaths(sessionsRoot)
   const created = [...after].filter(filename => !before.has(filename))
   if (created.length !== 1) fail('LIVE_HEADLESS_SESSION_EVIDENCE_MISSING')
   const { decodeStorageRecord } = await import('@deepseek-ai/dsh-session')
-  const lines = (await readFile(created[0], 'utf8')).split('\n').filter(Boolean); const events = []
+  const lines = (await sessionArtifactText(created[0], sessionsRoot)).split('\n').filter(Boolean); const events = []
   try { for (const line of lines) events.push(...decodeStorageRecord(JSON.parse(line))) } catch { fail('LIVE_HEADLESS_SESSION_DECODE_FAILED') }
   return { summary: summarizeSession(events, created[0]), sessionFile: created[0] }
 }
