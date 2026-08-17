@@ -1,6 +1,6 @@
 import { describe, expect, test, vi } from 'vitest'
 
-import { assertObjectJsonSchema, assertSupportedJsonSchema } from '@deepseek-ai/dsh-tools'
+import { assertObjectJsonSchema, assertSupportedJsonSchema, validateJsonSchemaValue } from '@deepseek-ai/dsh-tools'
 
 import { createHarnessBridge } from '../src/index.js'
 import { projectHarnessSchema } from '../src/tools.js'
@@ -146,6 +146,91 @@ describe('HarnessBridge tools', () => {
         },
       },
     })
+  })
+
+  test('splits a mixed nullable enum into typed, exact-value Harness branches', () => {
+    const projected = projectHarnessSchema({ enum: ['ready', 1], nullable: true })
+
+    assertSupportedJsonSchema(projected)
+    expect(projected).toEqual({
+      oneOf: [
+        { type: 'string', enum: ['ready'] },
+        { type: 'number', enum: [1] },
+        { type: 'null' },
+      ],
+    })
+    expect(validateJsonSchemaValue(projected, 'ready')).toEqual([])
+    expect(validateJsonSchemaValue(projected, 1)).toEqual([])
+    expect(validateJsonSchemaValue(projected, null)).toEqual([])
+    expect(validateJsonSchemaValue(projected, 'other')).not.toEqual([])
+    expect(validateJsonSchemaValue(projected, 2)).not.toEqual([])
+  })
+
+  test('retains an explicit enum restriction when nullable adds only null', () => {
+    const projected = projectHarnessSchema({ type: 'string', enum: [null], nullable: true })
+
+    assertSupportedJsonSchema(projected)
+    expect(projected).toEqual({ type: 'null' })
+    expect(validateJsonSchemaValue(projected, null)).toEqual([])
+    expect(validateJsonSchemaValue(projected, 'ready')).not.toEqual([])
+  })
+
+  test('splits a nullable const into its typed exact-value branch and null', () => {
+    const projected = projectHarnessSchema({ const: 1, nullable: true })
+
+    assertSupportedJsonSchema(projected)
+    expect(projected).toEqual({ oneOf: [{ type: 'number', const: 1 }, { type: 'null' }] })
+    expect(validateJsonSchemaValue(projected, 1)).toEqual([])
+    expect(validateJsonSchemaValue(projected, null)).toEqual([])
+    expect(validateJsonSchemaValue(projected, 2)).not.toEqual([])
+  })
+
+  test('fails closed when an enum and oneOf intersection cannot be represented by the Harness subset', () => {
+    expect(() => projectHarnessSchema({
+      nullable: true,
+      enum: ['ready'],
+      oneOf: [{ type: 'string' }, { type: 'number' }],
+    })).toThrow('HARNESS_SCHEMA_UNREPRESENTABLE')
+  })
+
+  test('normalizes a non-nullable const inside oneOf into a supported typed branch', () => {
+    const projected = projectHarnessSchema({ oneOf: [{ type: 'string' }, { const: null }] })
+
+    assertSupportedJsonSchema(projected)
+    expect(projected).toEqual({ oneOf: [{ type: 'string' }, { type: 'null' }] })
+    expect(validateJsonSchemaValue(projected, 'ready')).toEqual([])
+    expect(validateJsonSchemaValue(projected, null)).toEqual([])
+    expect(validateJsonSchemaValue(projected, 1)).not.toEqual([])
+  })
+
+  test('fails closed instead of broadening a non-nullable explicit type with a null const', () => {
+    expect(() => projectHarnessSchema({ type: 'string', const: null })).toThrow('HARNESS_SCHEMA_UNREPRESENTABLE')
+  })
+
+  test('fails closed when enum and const have no common value', () => {
+    expect(() => projectHarnessSchema({ nullable: true, enum: ['ready'], const: 'other' })).toThrow('HARNESS_SCHEMA_UNREPRESENTABLE')
+  })
+
+  test('does not append a second null branch when a nested oneOf already accepts null', () => {
+    const projected = projectHarnessSchema({
+      nullable: true,
+      oneOf: [
+        { oneOf: [{ type: 'string' }, { type: 'null' }] },
+        { type: 'number' },
+      ],
+    })
+
+    assertSupportedJsonSchema(projected)
+    expect(projected).toEqual({
+      oneOf: [
+        { oneOf: [{ type: 'string' }, { type: 'null' }] },
+        { type: 'number' },
+      ],
+    })
+    expect(validateJsonSchemaValue(projected, null)).toEqual([])
+    expect(validateJsonSchemaValue(projected, 'ready')).toEqual([])
+    expect(validateJsonSchemaValue(projected, 1)).toEqual([])
+    expect(validateJsonSchemaValue(projected, false)).not.toEqual([])
   })
 
   test('maps a synchronous project denial onto the upstream monotonic guard', () => {

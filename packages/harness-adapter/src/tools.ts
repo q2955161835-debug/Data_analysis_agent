@@ -117,11 +117,22 @@ function cloneJsonValue(value: unknown): unknown {
 }
 
 
-function scalarSchemaType(value: unknown): string | undefined {
+type HarnessScalarType = 'string' | 'number' | 'integer' | 'boolean' | 'null'
+
+
+function scalarSchemaType(value: unknown): HarnessScalarType | undefined {
   if (value === null) return 'null'
-  if (typeof value === 'string' || typeof value === 'boolean') return typeof value
+  if (typeof value === 'string') return 'string'
+  if (typeof value === 'boolean') return 'boolean'
   if (typeof value === 'number' && Number.isFinite(value)) return 'number'
   return undefined
+}
+
+
+function scalarMatchesType(type: HarnessScalarType, value: unknown): boolean {
+  if (type === 'null') return value === null
+  if (type === 'integer') return typeof value === 'number' && Number.isInteger(value)
+  return scalarSchemaType(value) === type
 }
 
 
@@ -132,20 +143,61 @@ function inferredHarnessSchemaType(schema: Record<string, unknown>): string | un
   const values = Array.isArray(schema.enum)
     ? schema.enum
     : Object.hasOwn(schema, 'const') ? [schema.const] : []
-  const types = new Set(values.map(scalarSchemaType).filter((value): value is string => value !== undefined))
+  const types = new Set(values.map(scalarSchemaType).filter((value): value is HarnessScalarType => value !== undefined))
   return types.size === 1 ? [...types][0] : undefined
 }
 
 
-function projectNullableEnum(schema: Record<string, unknown>): boolean {
-  if (!Array.isArray(schema.enum) || !schema.enum.includes(null)) return false
-  const nonNullValues = schema.enum.filter(value => value !== null)
-  if (nonNullValues.length === 0) {
-    delete schema.enum
-    return true
+function scalarConstraintVariants(schema: Record<string, unknown>, addNull: boolean): Record<string, unknown>[] | undefined {
+  const hasEnum = Object.hasOwn(schema, 'enum')
+  const hasConst = Object.hasOwn(schema, 'const')
+  if (!hasEnum && !hasConst) return undefined
+  if (schema.oneOf !== undefined || schema.properties !== undefined || schema.required !== undefined || schema.additionalProperties !== undefined || schema.items !== undefined) {
+    throw new Error('HARNESS_SCHEMA_UNREPRESENTABLE')
   }
-  schema.enum = nonNullValues
-  return false
+
+  if (hasEnum && !Array.isArray(schema.enum)) throw new Error('HARNESS_SCHEMA_UNREPRESENTABLE')
+  const enumValues = Array.isArray(schema.enum) ? schema.enum : undefined
+  if (hasEnum && (enumValues === undefined || enumValues.length === 0)) throw new Error('HARNESS_SCHEMA_UNREPRESENTABLE')
+  const explicitType = typeof schema.type === 'string' ? schema.type as HarnessScalarType : undefined
+  if (explicitType !== undefined && !['string', 'number', 'integer', 'boolean', 'null'].includes(explicitType)) {
+    throw new Error('HARNESS_SCHEMA_UNREPRESENTABLE')
+  }
+
+  if (hasConst && enumValues !== undefined && !enumValues.some(value => Object.is(value, schema.const))) {
+    throw new Error('HARNESS_SCHEMA_UNREPRESENTABLE')
+  }
+  const candidates = hasConst ? [schema.const] : enumValues!
+  const grouped = new Map<HarnessScalarType, unknown[]>()
+  for (const value of candidates) {
+    const inferredType = scalarSchemaType(value)
+    if (inferredType === undefined) throw new Error('HARNESS_SCHEMA_UNREPRESENTABLE')
+    const branchType = explicitType === undefined
+      ? inferredType
+      : inferredType === 'null'
+        ? addNull || explicitType === 'null' ? 'null' : undefined
+        : scalarMatchesType(explicitType, value) ? explicitType : undefined
+    if (branchType === undefined) continue
+    grouped.set(branchType, [...(grouped.get(branchType) ?? []), value])
+  }
+  if (addNull) grouped.set('null', [null])
+  if (grouped.size === 0) throw new Error('HARNESS_SCHEMA_UNREPRESENTABLE')
+
+  return [...grouped.entries()].map(([type, values]) => {
+    if (type === 'null') return { type }
+    return hasConst ? { type, const: values[0] } : { type, enum: values }
+  })
+}
+
+
+function schemaAcceptsNull(value: unknown): boolean {
+  const schema = plainRecord(value)
+  if (schema === undefined) return false
+  if (Array.isArray(schema.oneOf)) return schema.oneOf.filter(schemaAcceptsNull).length === 1
+  if (schema.type === undefined) return schema.enum === undefined && schema.const === undefined
+  if (schema.type !== 'null') return false
+  if (Array.isArray(schema.enum) && !schema.enum.includes(null)) return false
+  return schema.const === undefined || schema.const === null
 }
 
 
@@ -170,26 +222,30 @@ function projectHarnessSchemaNode(value: unknown): unknown {
       projected[key] = cloneJsonValue(item)
     }
   }
+  const scalarVariants = scalarConstraintVariants(projected, source.nullable === true)
+  if (scalarVariants !== undefined) {
+    const annotations = Object.fromEntries(
+      Object.entries(projected).filter(([key]) => HARNESS_SCHEMA_ANNOTATION_KEYS.has(key)),
+    )
+    return scalarVariants.length === 1
+      ? { ...annotations, ...scalarVariants[0] }
+      : { ...annotations, oneOf: scalarVariants }
+  }
   if (source.nullable !== true) return projected
 
   const annotations = Object.fromEntries(
     Object.entries(projected).filter(([key]) => HARNESS_SCHEMA_ANNOTATION_KEYS.has(key)),
   )
   for (const key of HARNESS_SCHEMA_ANNOTATION_KEYS) delete projected[key]
-  const enumWasOnlyNull = projectNullableEnum(projected)
-  if (projected.const === null) {
-    delete projected.const
-    return { ...annotations, type: 'null' }
-  }
   const constraints = Object.keys(projected)
-  if (constraints.length === 0) return enumWasOnlyNull ? { ...annotations, type: 'null' } : annotations
+  if (constraints.length === 0) return annotations
   if (projected.type === undefined && Array.isArray(projected.oneOf) === false) {
     const inferredType = inferredHarnessSchemaType(projected)
     if (inferredType !== undefined) projected.type = inferredType
   }
   if (projected.type === 'null') return { ...annotations, ...projected }
   const variants = Array.isArray(projected.oneOf) ? projected.oneOf : [projected]
-  if (!variants.some(variant => plainRecord(variant)?.type === 'null')) {
+  if (!variants.some(schemaAcceptsNull)) {
     variants.push({ type: 'null' })
   }
   return Array.isArray(projected.oneOf)
