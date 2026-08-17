@@ -95,7 +95,7 @@ describe('live Headless test-only limits plugin', () => {
       await expect(request({}, async () => {
         delegated += 1
         return { maxTokens: 9 }
-      })).resolves.toEqual({ maxTokens: 512, reasoningEffort: 'off' })
+      })).resolves.toEqual({ maxTokens: 1024, reasoningEffort: 'off' })
     }
     await expect(request({}, async () => {
       delegated += 1

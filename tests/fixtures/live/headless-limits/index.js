@@ -3,7 +3,7 @@ export const inject = ['approval']
 
 
 const MAX_MODEL_CALLS = 4
-const MAX_TOKENS = 512
+const MAX_TOKENS = 1024
 const APPROVED_REASON_PREFIXES = [
   'worker_run (S001-quality-profile/live-quality-001): external_code, read, write; argsDigest=',
   'worker_run (S002-statistics-descriptive/live-statistics-001): external_code, read, write; argsDigest=',

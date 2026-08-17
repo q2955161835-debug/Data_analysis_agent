@@ -42,7 +42,7 @@ describe('live Headless runner safety boundary', () => {
       DSH_HOME: 'D:\\29551\\deepseek-harness',
       [credentialVariable]: 'live-headless-secret-sentinel',
     })
-    expect(gated).toEqual({ maxModelCalls: 4, maxTokens: 512, timeoutMs: 180_000 })
+    expect(gated).toEqual({ maxModelCalls: 4, maxTokens: 1024, timeoutMs: 180_000 })
     expect(JSON.stringify(gated)).not.toContain('live-headless-secret-sentinel')
   })
 
