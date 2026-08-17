@@ -96,6 +96,42 @@ describe('HarnessBridge sessions, skills, and approval', () => {
     expect(JSON.stringify(recovered)).not.toContain(credentialLike)
   })
 
+  test('omits embedded provider-key fragments and slash-separated sensitive event kinds', async () => {
+    const context = createFakeContext()
+    const embeddedKey = ['task', ['sk', 'abcdefghijklmnopqrstuvwx'].join('-')].join('_')
+    const secondEmbeddedKey = ['run', ['ds', 'zyxwvutsrqponmlkjihgfedc'].join('-')].join('_')
+    const sensitiveKind = ['tool', 'api-key', 'result'].join('/')
+    context.sessions.source.events.push({
+      seq: 10,
+      type: sensitiveKind,
+      eventId: embeddedKey,
+      taskId: embeddedKey,
+      runId: embeddedKey,
+      stageId: embeddedKey,
+      toolCallId: embeddedKey,
+    } as never)
+    context.sessions.source.events.push({
+      seq: 11,
+      type: ['tool', secondEmbeddedKey, 'result'].join('/'),
+      eventId: secondEmbeddedKey,
+      taskId: secondEmbeddedKey,
+      runId: secondEmbeddedKey,
+      stageId: secondEmbeddedKey,
+      toolCallId: secondEmbeddedKey,
+    } as never)
+    const bridge = createHarnessBridge(context)
+
+    const recovered = await bridge.recoverSession('source')
+
+    expect(recovered.events.slice(-2)).toEqual([
+      { sessionId: 'source', kind: 'unknown', sequence: 10 },
+      { sessionId: 'source', kind: 'unknown', sequence: 11 },
+    ])
+    expect(JSON.stringify(recovered)).not.toContain(embeddedKey)
+    expect(JSON.stringify(recovered)).not.toContain(secondEmbeddedKey)
+    expect(JSON.stringify(recovered)).not.toContain(sensitiveKind)
+  })
+
   test('reports an unsupported boundary fork instead of simulating success', async () => {
     const context = createFakeContext()
     ;(context.sessions as { fork?: unknown }).fork = undefined

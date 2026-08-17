@@ -51,8 +51,8 @@ export interface RecoveredHarnessSession {
 
 
 function credentialShaped(value: string): boolean {
-  return /(?:^|[^A-Za-z0-9_-])(?:sk|ds)-[A-Za-z0-9_-]{20,}(?:$|[^A-Za-z0-9_-])/iu.test(value)
-    || /(?:^|[._:-])(?:api[-_]?key|access[-_]?token|refresh[-_]?token|password|passwd|secret|cookie|authorization|bearer)(?:$|[._:-])/iu.test(value)
+  return /(?:sk|ds)-[A-Za-z0-9_-]{20,}/iu.test(value)
+    || /(?:^|[^A-Za-z0-9])(?:api[-_]?key|access[-_]?token|refresh[-_]?token|password|passwd|secret|cookie|authorization|bearer)(?:$|[^A-Za-z0-9])/iu.test(value)
     || value.includes('-----BEGIN')
 }
 
