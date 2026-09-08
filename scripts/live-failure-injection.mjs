@@ -36,11 +36,6 @@ export function assertLiveRecoveryGate(environment = process.env) {
 }
 
 
-export function knownLiveRecoveryBlock() {
-  fail('LIVE_RECOVERY_PROFILE_COMPOSITION_BLOCKED')
-}
-
-
 export function stableLiveRecoveryFailure(error) {
   const message = error instanceof Error ? error.message : ''
   return /^LIVE_RECOVERY_[A-Z0-9_]+$/u.test(message) ? message : 'LIVE_RECOVERY_FAILED'
@@ -50,9 +45,9 @@ export function stableLiveRecoveryFailure(error) {
 if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
     assertLiveRecoveryGate()
-    // Task3/4 has a documented Profile composition blocker. This runner is
-    // deliberately non-passing until that actual preflight can be rerun.
-    knownLiveRecoveryBlock()
+    const { runLiveRecovery } = await import('./live-recovery-runner.mjs')
+    const result = await runLiveRecovery()
+    process.stdout.write(`LIVE_RECOVERY_PASSED model=${result.model} calls=${result.modelCalls}\n`)
   } catch (error) {
     process.stdout.write(`${stableLiveRecoveryFailure(error)}\n`)
     process.exitCode = 1

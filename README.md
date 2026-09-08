@@ -155,7 +155,7 @@ $env:DA_RUN_LIVE_RECOVERY = '1'
 corepack pnpm test:live:recovery
 ```
 
-该命令当前仍是未完成的恢复门禁，返回 `LIVE_RECOVERY_PROFILE_COMPOSITION_BLOCKED`；该旧错误码不能证明当前 Web Profile 仍有 composition 故障。只有补齐实际 Harness 中断、恢复与分叉并取得真实证据后，才可形成恢复验收结论。
+该命令使用隔离测试 Profile 调用官方 AgentRegistry：在审批等待中结束自有进程，恢复同一持久化会话，拒绝一次新请求，再批准后续计划；第一次真实 Worker 子进程被超时终止，Agent 重新提议计划并使用新运行编号，最后从质量阶段分叉。单轮总计最多 12 次模型调用、每次 2048 tokens、总时长 12 分钟。测试专用驱动和延迟夹具不进入生产 Profile。成功默认清理自有 Profile、会话和数据，安全摘要保存于 `try/live-artifacts/recovery-*/report.json`；失败非零退出并保留合成诊断。该阶段已通过局部独立验收，不代表完整 M4 或真实归档业务验收完成。
 
 失败、阻塞或取消的阶段可通过 `workflow_plan` 提出重试：提交 `planVersion + 1` 的计划并显式列出 `retryStageIds`，等待新版计划批准，再使用新的 `runId` 和独立运行输出目录。旧运行、计划和产物保留。`forkWorkflow` 的 `boundaryEventId` 对应工作流事件，`sessionBoundaryEventId` 对应 Harness 会话事件编号或序号；两者必须分别提供，子任务仅继承该工作流边界以前的计划，不继承审批和父任务输出。
 

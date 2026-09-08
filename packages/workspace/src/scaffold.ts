@@ -23,7 +23,8 @@ export interface CreateTaskOptions {
 }
 
 
-const templateRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../templates/workspace')
+const moduleRoot = path.dirname(fileURLToPath(import.meta.url))
+const templateRoot = path.resolve(moduleRoot, path.basename(moduleRoot) === 'src' ? '../../../templates/workspace' : 'templates')
 const DIRECTORY_RENAME_RETRY_DELAYS_MS = [10, 25, 50, 100] as const
 
 

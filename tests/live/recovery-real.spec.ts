@@ -25,14 +25,14 @@ describe('real recovery gate', () => {
     expect(result.stdout.trim()).toBe('LIVE_RECOVERY_OPT_IN_REQUIRED')
   })
 
-  test('reports the known Profile composition blocker instead of treating offline injection as live recovery', () => {
+  test('rejects an unavailable explicit Harness home before any real request', () => {
     const result = runRecoveryGate({
       DA_RUN_LIVE_RECOVERY: '1',
       DSH_HOME: 'D:\\synthetic-harness-home',
     })
 
     expect(result.status).toBe(1)
-    expect(result.stdout.trim()).toBe('LIVE_RECOVERY_PROFILE_COMPOSITION_BLOCKED')
+    expect(result.stdout.trim()).toBe('LIVE_RECOVERY_DSH_HOME_UNAVAILABLE')
     expect(result.stdout).not.toContain('PASSED')
   })
 })

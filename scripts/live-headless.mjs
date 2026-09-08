@@ -312,7 +312,7 @@ async function artifactMap(artifactsRoot) {
   return result
 }
 
-async function buildTarballs(runRoot, deadline) {
+export async function buildTarballs(runRoot, deadline) {
   const artifactsRoot = path.join(runRoot, 'artifacts')
   await mkdir(artifactsRoot, { recursive: true })
   const userConfig = path.join(runRoot, 'pnpm-userconfig.cjs')

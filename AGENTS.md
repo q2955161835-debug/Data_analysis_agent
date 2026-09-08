@@ -29,6 +29,7 @@
 - Profile 运行入口：`packages/profile-data-analysis/src/index.ts`
 - Harness 适配入口：`packages/harness-adapter/src/index.ts`
 - 工作流公共入口：`packages/workflow-core/src/index.ts`
+- 工作区模板源码：`templates/workspace/`；workspace 构建通过 `scripts/copy-workspace-templates.mjs` 将模板装入包内 `dist/templates/`，安装后的任务创建与分叉不依赖源码目录。
 - 工具公共入口：`packages/tools/src/index.ts`
 - 计划审批：`packages/tools/src/workflow-plan-tool.ts`；交付生命周期：`packages/tools/src/delivery-lifecycle.ts`。
 - Skills runtime 入口：`packages/skills-runtime/src/index.ts`
