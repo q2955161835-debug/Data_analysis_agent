@@ -15,7 +15,6 @@ from ..tabular_json import json_safe
 from .cohort import cohort_analysis
 from .contracts import CohortParams, KpiParams, VarianceParams
 from .metrics import compute_metrics
-from .variance import variance_analysis
 
 
 def _parameters(model: type[BaseModel], request: WorkerRequest) -> BaseModel:
@@ -160,6 +159,9 @@ def run_cohort(request: WorkerRequest) -> WorkerResponse:
 
 
 def run_variance(request: WorkerRequest) -> WorkerResponse:
+    # Load statistical dependencies only for the operation that needs them.
+    from .variance import variance_analysis
+
     parameters = _parameters(VarianceParams, request)
     assert isinstance(parameters, VarianceParams)
     actual, comparison = _inputs(request, 2)

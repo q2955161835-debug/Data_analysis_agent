@@ -1,3 +1,4 @@
+import path from 'node:path'
 import { describe, expect, test } from 'vitest'
 
 import { recordedCommand, retryRegistryResolution, safeResolutionFailure, validateProbeObservation } from '../../scripts/compat-matrix.mjs'
@@ -56,7 +57,9 @@ describe('registry compatibility probe validation', () => {
   })
 
   test('writes workspace command paths relative to the repository', () => {
-    expect(recordedCommand({ command: 'pnpm --config.userconfig=D:\\project\\try\\compat\\resolved\\pnpmrc install', exitCode: 0 }, 'D:\\project')).toEqual({
+    const projectRoot = path.resolve('try/project')
+    const userconfig = path.join(projectRoot, 'try', 'compat', 'resolved', 'pnpmrc')
+    expect(recordedCommand({ command: `pnpm --config.userconfig=${userconfig} install`, exitCode: 0 }, projectRoot)).toEqual({
       command: 'pnpm --config.userconfig=try/compat/resolved/pnpmrc install',
       exitCode: 0,
     })

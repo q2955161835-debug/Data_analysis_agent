@@ -1,0 +1,56 @@
+name: Harness compatibility
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '17 3 * * 1'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compatibility:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        channel: [resolved, previous-1, previous-2, upstream-preflight]
+    # Registry targets must pass. Upstream changes keep their explicit classification.
+    continue-on-error: ${{ matrix.channel == 'upstream-preflight' }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          node-version: '24'
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - name: Install and build
+        run: |
+          mkdir -p try/tmp/bin
+          corepack enable --install-directory "$PWD/try/tmp/bin" pnpm
+          echo "$PWD/try/tmp/bin" >> "$GITHUB_PATH"
+          export PATH="$PWD/try/tmp/bin:$PATH"
+          corepack pnpm install --frozen-lockfile
+          python -m venv .venv
+          .venv/bin/python -m pip install -e './python[dev]'
+          corepack pnpm build
+      - name: Probe isolated channel without credentials
+        run: corepack pnpm compat --channel '${{ matrix.channel }}'
+      - name: Require a safe report before upload
+        if: always()
+        id: scan
+        run: node scripts/assert-no-secret-leak.mjs
+      - name: Save compatibility report only
+        if: always() && steps.scan.outcome == 'success'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: harness-${{ matrix.channel }}
+          path: |
+            try/compat/${{ matrix.channel }}/result.json
+            doc/兼容性/DeepSeek-Harness兼容矩阵.md
+          if-no-files-found: error
+          retention-days: 14

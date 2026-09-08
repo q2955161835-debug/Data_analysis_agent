@@ -67,6 +67,7 @@ describe('legacy removal', () => {
       'DEEPSEEK_API_KEY',
       'DEEPSEEK_BASE_URL',
       'DA_RUN_LIVE_HEADLESS',
+      'DA_HEADLESS_WORKFLOW_SPEC',
       'DA_LIVE_MAX_MODEL_CALLS',
       'DA_LIVE_MAX_TOKENS',
       'DA_LIVE_WORKER_CALL_DIGEST_1',
@@ -82,6 +83,8 @@ describe('legacy removal', () => {
       'DA_LIVE_WEB_DEADLINE',
       'DA_LIVE_WEB_MODE',
       'DA_RUN_LIVE_RECOVERY',
+      'DA_RECOVERY_CONTROL_ROOT',
+      'DA_RECOVERY_PHASE',
       'DSH_TELEMETRY_DISABLED',
     ])
   })

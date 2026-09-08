@@ -19,10 +19,12 @@ function record(value: unknown): Record<string, unknown> | undefined {
 }
 
 
-function equivalentPath(left: string, right: string): boolean {
-  const normalizedLeft = path.resolve(left).replaceAll('/', '\\').toLowerCase()
-  const normalizedRight = path.resolve(right).replaceAll('/', '\\').toLowerCase()
-  return normalizedLeft === normalizedRight
+export function equivalentTaskPath(left: string, right: string): boolean {
+  const normalizedLeft = path.resolve(left)
+  const normalizedRight = path.resolve(right)
+  return process.platform === 'win32'
+    ? normalizedLeft.toLowerCase() === normalizedRight.toLowerCase()
+    : normalizedLeft === normalizedRight
 }
 
 
@@ -100,7 +102,7 @@ export function evaluateMonotonicBoundary(
   if (call.taskId !== boundary.taskId || (args?.taskId !== undefined && args.taskId !== boundary.taskId)) {
     return { kind: 'deny', reason: 'POLICY_TASK_ID_CHANGED' }
   }
-  if (typeof args?.taskRoot === 'string' && !equivalentPath(args.taskRoot, boundary.taskRoot)) {
+  if (typeof args?.taskRoot === 'string' && !equivalentTaskPath(args.taskRoot, boundary.taskRoot)) {
     return { kind: 'deny', reason: 'POLICY_TASK_ROOT_CHANGED' }
   }
   if (containsCredential(call.args)) {

@@ -79,6 +79,18 @@ Worker 输入声明 SHA-256 时，质量、统计、计量、企业分析及报�
 
 Worker 的 `limits.maxMemoryBytes` 可选，默认 2 GiB，范围 64 MiB–8 GiB。Windows CLI 使用 Job Object 限制本次作业的总提交内存，退出时结束继承到该作业的后代；Linux 使用每进程 `RLIMIT_AS` 虚拟地址空间上限。Node 对 timeout、cancel 和输出超限回收本次进程树，清理失败返回错误。数值库线程数固定为 1。
 
+Linux 离线门禁：先执行 `corepack pnpm install --frozen-lockfile`、`python3 -m venv .venv`、`.venv/bin/python -m pip install -e './python[dev]'`，再运行 `bash scripts/ci-linux.sh`。入口覆盖构建、类型、全部离线 TS/Python（含综合 fixture）、Doctor 和秘密扫描。任务根路径在 Linux 保留大小写，在 Windows 按本机大小写等价比较。
+
+该入口采用 pytest 的 `--capture=sys` 内存输出捕获，以兼容无法截断匿名临时文件的 WSL Windows 挂载盘；测试和断言不因此跳过，Worker 子进程输出仍由各测试显式回读。
+
+专用 Worker CLI 的临时文件及字体缓存位于当前任务 `try/worker-runtime-*/`，正常结束会清理。外部字体探测命令仍被禁止，绘图库可回退到已安装或自带字体；强制终止可能留下该次任务内的临时目录，不能将其作为交付物。
+
+Linux 中文图表需要可发现的中文字体（如 Noto Sans CJK SC 或思源黑体）。当前裸 Ubuntu 环境缺少该字体，图表文件生成已验证，中文字形完整性尚未验收；随候选包的字体准备留待打包阶段处理。
+
+`.github/workflows/ci.yml` 配置 Node 22/24 × Python 3.11/3.12；依赖缓存按 lockfile 或 pyproject 哈希隔离，只缓存依赖。`harness-compat.yml` 独立检查三个阻塞 registry 通道和一个非阻塞上游预检，只上传通过秘密扫描的兼容报告。两套自动化均不配置真实模型密钥、不运行真实 API 或发布；本地实测与 GitHub 远程运行结果分别记录。
+
+Linux 的官方 Credential Service 要求凭据文件仅所属用户可读写（0600）；`DSH_HOME` 应位于支持 POSIX 权限的文件系统。不能保持该权限的 Windows 挂载目录会被官方服务拒绝。
+
 资源限制只保护已注册分析操作。任意 shell/code/custom tool 被不可覆盖的策略拒绝；Worker 自身仅允许可选 Playwright 安装包内的 Node 驱动作为子进程，其他启动器（包括可能经 Windows Store 激活代理脱离 Job 的 Python/venv 启动器）在创建前拒绝。这不构成可执行不受信任代码的系统沙箱。Windows 正式门禁：`powershell -NoProfile -ExecutionPolicy Bypass -File scripts/security-gates.ps1`。
 
 ## 当前能力

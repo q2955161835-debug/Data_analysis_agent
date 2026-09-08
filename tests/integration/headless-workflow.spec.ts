@@ -12,6 +12,9 @@ import { createWorkflowSpec, digest, expectedArguments, TOOL_ORDER } from '../fi
 import { validateApproval } from '../fixtures/live/headless-workflow/index.js'
 
 const roots: string[] = []
+// Four serial 90-second Worker budgets, plus setup and independent read-back.
+// This checks correctness across supported filesystems, not end-to-end latency.
+const fullWorkflowTimeoutMs = 4 * 90_000 + 60_000
 afterEach(async () => { vi.unstubAllGlobals(); await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))) })
 const fakeTask = { taskId: '20260908-test', taskRoot: path.resolve('try/test-task'), workspaceRoot: path.resolve('try') }
 const spec = () => createWorkflowSpec(fakeTask, createLiveWorkerCalls(fakeTask), Date.now() + 60000)
@@ -80,7 +83,7 @@ test('the exact five-stage fixture uses the real Python Worker and publishes a r
   const task = await createTask({ workspaceRoot, date: '20260908', slug: 'headless-test', title: '完整验收' })
   await cp(path.resolve('tests/fixtures/live/small-analysis-task/input/data.csv'), path.join(task.taskRoot, 'input/data.csv'))
   const original = await readFile(path.join(task.taskRoot, 'input/data.csv'))
-  const value = createWorkflowSpec({ ...task, workspaceRoot }, createLiveWorkerCalls(task), Date.now() + 60000)
+  const value = createWorkflowSpec({ ...task, workspaceRoot }, createLiveWorkerCalls(task), Date.now() + fullWorkflowTimeoutMs)
   const context = createFakeProfileContext()
   context.dataAnalysis.workspaceRoot = workspaceRoot
   context.dataAnalysis.pythonCommand = path.resolve('.venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python')
@@ -129,4 +132,4 @@ test('the exact five-stage fixture uses the real Python Worker and publishes a r
     expect(createHash('sha256').update(candidate).digest('hex')).toBe(createHash('sha256').update(final).digest('hex'))
     expect(fetch).not.toHaveBeenCalled()
   } finally { dispose() }
-}, 60000)
+}, fullWorkflowTimeoutMs)

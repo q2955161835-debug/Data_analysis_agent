@@ -1,3 +1,4 @@
+import path from 'node:path'
 import { describe, expect, test } from 'vitest'
 
 import { compatibilityChannelRoot } from '../../scripts/compat-install.mjs'
@@ -66,9 +67,10 @@ describe('Harness registry version resolution', () => {
   })
 
   test('keeps each installation channel below the explicit compatibility root', () => {
-    const channelRoot = compatibilityChannelRoot('previous-1', 'D:/isolated-project')
-    expect(channelRoot).toBe('D:\\isolated-project\\try\\compat\\previous-1')
-    expect(() => compatibilityChannelRoot('../outside', 'D:/isolated-project')).toThrow('COMPAT_CHANNEL_INVALID')
+    const projectRoot = path.resolve('try/isolated-project')
+    const channelRoot = compatibilityChannelRoot('previous-1', projectRoot)
+    expect(channelRoot).toBe(path.join(projectRoot, 'try', 'compat', 'previous-1'))
+    expect(() => compatibilityChannelRoot('../outside', projectRoot)).toThrow('COMPAT_CHANNEL_INVALID')
   })
 
   test('uses common stable releases exclusively when any common stable history exists', () => {

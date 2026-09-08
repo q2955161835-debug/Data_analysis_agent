@@ -34,11 +34,12 @@
 - 计划审批：`packages/tools/src/workflow-plan-tool.ts`；交付生命周期：`packages/tools/src/delivery-lifecycle.ts`。
 - Skills runtime 入口：`packages/skills-runtime/src/index.ts`
 - Python CLI：`python/da_worker/cli.py`
-- Worker 资源：`python/da_worker/security/resources.py`（Windows Job / Linux RLIMIT_AS 与固定子进程边界）；进程树回收：`packages/tools/src/worker-process.ts`。Windows 门禁：`scripts/security-gates.ps1`，限制及支持边界见 README。
+- Worker 资源：`python/da_worker/security/resources.py`（Windows Job / Linux RLIMIT_AS 与固定子进程边界）；任务内临时/字体缓存：`python/da_worker/security/runtime_files.py`；进程树回收：`packages/tools/src/worker-process.ts`。Windows 门禁：`scripts/security-gates.ps1`，限制及支持边界见 README。
 - Python 请求分派：`python/da_worker/runner.py`
 - 分类统计：`python/da_worker/capabilities/statistics/` 的 frequency、contingency、logistic；参数与方法边界见核心 `statistical-analysis` Skill。
 - 开发启动：`scripts/dev.ps1`、`scripts/dev.sh`
 - 环境与兼容诊断：`scripts/doctor.mjs`、`scripts/compat-matrix.mjs`
+- Linux 离线入口：`scripts/ci-linux.sh`；Node/Python 和 Harness 通道自动化位于 `.github/workflows/`，不运行真实 API。
 - 完整 Headless 实测：`scripts/live-headless-workflow.mjs`；受控拒绝与五阶段交付，具体预算及命令见 README。
 - Web 联调使用 Codex 内置浏览器：`scripts/live-web.mjs --browser codex`，驱动协议位于 `scripts/live-web-codex.mjs`，具体命令及验证边界见 README。
 

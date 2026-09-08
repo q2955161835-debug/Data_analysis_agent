@@ -13,6 +13,7 @@ import {
   type WorkflowEvent,
 } from '@data-analysis-agent/contracts'
 import type { ProjectToolDefinition } from '@data-analysis-agent/harness-adapter'
+import { equivalentTaskPath } from '@data-analysis-agent/policies'
 import { terminateWorkerTree } from './worker-process.js'
 
 
@@ -46,12 +47,6 @@ export const scopedWorkerRequestSchema: object = {
 
 
 const IDENTIFIER = /^[A-Za-z0-9._:-]{1,128}$/u
-
-
-function equivalentPath(left: string, right: string): boolean {
-  return path.resolve(left).replaceAll('/', '\\').toLowerCase()
-    === path.resolve(right).replaceAll('/', '\\').toLowerCase()
-}
 
 
 function pathIsContained(root: string, candidate: string): boolean {
@@ -89,7 +84,7 @@ export function assertWorkerTaskBoundary(
   taskRootFor: (taskId: string) => string,
 ): void {
   const trustedRoot = taskRootFor(request.taskId)
-  if (!equivalentPath(request.taskRoot, trustedRoot)) {
+  if (!equivalentTaskPath(request.taskRoot, trustedRoot)) {
     throw new DataAnalysisToolError(
       'WORKER_TASK_ROOT_MISMATCH',
       `Worker taskRoot differs from the trusted boundary for ${request.taskId}`,

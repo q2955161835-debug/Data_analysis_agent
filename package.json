@@ -11,7 +11,7 @@
     "build": "pnpm -r --if-present build",
     "typecheck": "pnpm -r --if-present typecheck",
     "test": "pnpm test:offline",
-    "test:offline": "vitest run --exclude tests/live/**",
+    "test:offline": "vitest run --exclude \"tests/live/**\"",
     "test:e2e:headless": "node scripts/live-headless-workflow.mjs",
     "test:live:headless:smoke": "node scripts/live-headless.mjs",
     "test:live:headless": "pnpm test:e2e:headless",

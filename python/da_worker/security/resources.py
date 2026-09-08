@@ -14,7 +14,7 @@ MAX_MEMORY_BYTES = 8 * 1024**3
 _job_handle: int | None = None
 
 
-class ResourceGuardError(RuntimeError):
+class ResourceGuardError(PermissionError):
     pass
 
 

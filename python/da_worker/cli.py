@@ -13,6 +13,7 @@ from pydantic import ValidationError
 from .contracts import WorkerRequest, WorkerResponse
 from .runner import run
 from .security.resources import ResourceGuardError, enforce_worker_resources
+from .security.runtime_files import worker_runtime_files
 
 
 def _failure_response(code: str, message: str, elapsed_ms: int) -> WorkerResponse:
@@ -64,7 +65,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         payload = json.loads(args.request.read_text(encoding="utf-8"))
         request = WorkerRequest.model_validate(payload)
         enforce_worker_resources(request.limits.max_memory_bytes)
-        response = run(request)
+        with worker_runtime_files(Path(request.task_root)):
+            response = run(request)
     except ResourceGuardError:
         response = _failure_response('WORKER_RESOURCE_GUARD_UNAVAILABLE',
                                      'The worker resource guard could not be established',

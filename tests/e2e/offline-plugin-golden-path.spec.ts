@@ -25,6 +25,7 @@ interface GoldenRequirement extends RequirementSpec {
 const fixtureRoot = path.resolve('tests', 'fixtures', 'e2e', 'plugin-golden-task')
 const fixedTime = '2026-08-16T08:00:00.000Z'
 const roots: string[] = []
+const workerTimeoutSeconds = 30
 const GOLDEN_OPERATIONS = new Set([
   'enterprise.kpi', 'delivery.package', 'validation.verify', 'delivery.publish',
 ])
@@ -161,9 +162,9 @@ describe('offline DSH plugin golden path', () => {
       runId: kpiRun, capability: 'enterprise', operation: 'enterprise.kpi',
       inputs: [{ path: 'input/metrics.csv', mediaType: 'text/csv' }], parameters: requirement.kpiParameters,
       outputDir: `work/stages/${kpiStage.id}/runs/${kpiRun}`,
-      limits: { timeoutSeconds: 30, maxOutputBytes: 20_000_000 },
+      limits: { timeoutSeconds: workerTimeoutSeconds, maxOutputBytes: 20_000_000 },
     } satisfies ScopedWorkerRequest, new AbortController().signal) as { status: string; artifacts: ArtifactRecord[] }
-    expect(kpi.status).toBe('ok')
+    expect(kpi.status, JSON.stringify(kpi)).toBe('ok')
     await synchronize(store, events, requirement.taskId)
     expect(events.slice(beforeKpiLifecycle).map(item => item.type)).toEqual([
       'stage.started', ...kpi.artifacts.map(() => 'artifact.published'), 'stage.completed',
@@ -193,7 +194,7 @@ describe('offline DSH plugin golden path', () => {
       runId: packageRun, capability: 'delivery', operation: 'delivery.package',
       inputs: [artifactRef(analysis), artifactRef(metricTable)], parameters: packageParameters,
       outputDir: `output/candidate/${packageRun}`,
-      limits: { timeoutSeconds: 30, maxOutputBytes: 20_000_000 },
+      limits: { timeoutSeconds: workerTimeoutSeconds, maxOutputBytes: 20_000_000 },
     } satisfies ScopedWorkerRequest, new AbortController().signal) as { status: string; artifacts: ArtifactRecord[] }
     expect(packageResponse.status, JSON.stringify(packageResponse)).toBe('ok')
     await synchronize(store, events, requirement.taskId)
@@ -204,7 +205,7 @@ describe('offline DSH plugin golden path', () => {
       taskId: requirement.taskId, schemaVersion: '1.0', taskRoot: created.taskRoot, stageId: validationStage.id,
       runId: packageRun, capability: 'validation', operation: 'validation.verify', inputs: [artifactRef(manifest)],
       parameters: { planVersion: 2 }, outputDir: 'output/acceptance',
-      limits: { timeoutSeconds: 30, maxOutputBytes: 20_000_000 },
+      limits: { timeoutSeconds: workerTimeoutSeconds, maxOutputBytes: 20_000_000 },
     } satisfies ScopedWorkerRequest, new AbortController().signal) as { status: string; artifacts: ArtifactRecord[] }
     expect(validationResponse.status, JSON.stringify(validationResponse)).toBe('ok')
     const validation = validationResponse.artifacts.find(artifact => artifact.mediaType === 'application/vnd.da.validation+json')!
@@ -251,7 +252,8 @@ describe('offline DSH plugin golden path', () => {
     expect(context.handlers.get('tools/result')).toEqual([])
     expect(context.handlers.get('session/event')).toEqual([])
     expect(context.systemPrompt.sections).toEqual([])
-  }, 30_000)
+  // Three serial Workers plus task, approvals and artifact read-back.
+  }, 3 * workerTimeoutSeconds * 1000 + 30_000)
 })
 
 

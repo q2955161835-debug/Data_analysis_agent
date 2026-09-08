@@ -10,6 +10,7 @@ describe('offline doctor', () => {
     const completed = spawnSync(process.execPath, [path.resolve('scripts/doctor.mjs'), '--offline', '--json'], {
       encoding: 'utf8',
       env: { ...process.env, DEEPSEEK_API_KEY: secret },
+      timeout: 20_000,
     })
 
     expect(completed.status, completed.stderr).toBe(0)
@@ -30,5 +31,6 @@ describe('offline doctor', () => {
     })
     expect(report.adapter.monotonicToolGuard).toBe(true)
     expect(report.workspace.available).toBe(true)
-  })
+  // Includes a separate Node process and the Python version probe.
+  }, 30_000)
 })

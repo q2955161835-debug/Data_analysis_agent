@@ -30,7 +30,10 @@ def test_worker_request_roundtrips_camel_case_aliases() -> None:
 
     assert request.schema_version == "1.0"
     assert request.task_root == "D:/tasks/20260816-smoke"
-    assert request.model_dump(mode="json", by_alias=True, exclude_none=True) == payload
+    assert request.model_dump(mode="json", by_alias=True, exclude_none=True) == {
+        **payload,
+        "limits": {**payload["limits"], "maxMemoryBytes": 2 * 1024**3},
+    }
 
 
 def test_worker_request_rejects_unknown_fields() -> None:
