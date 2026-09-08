@@ -33,6 +33,7 @@ class ArtifactRef(ContractModel):
 class WorkerLimits(ContractModel):
     timeout_seconds: int = Field(alias="timeoutSeconds", ge=1)
     max_output_bytes: int = Field(alias="maxOutputBytes", ge=1)
+    max_memory_bytes: int = Field(default=2 * 1024**3, alias="maxMemoryBytes", ge=64 * 1024**2, le=8 * 1024**3)
 
 
 class WorkerRequest(ContractModel):

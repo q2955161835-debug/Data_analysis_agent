@@ -22,6 +22,19 @@ function state(): WorkflowState {
 
 
 describe('approval gates', () => {
+  test.each([
+    { taskId: 'task-2' }, { stageId: 'stage-2' }, { runId: 'run-2' },
+    { toolName: 'shell' }, { args: { changed: true } }, { risks: ['destructive'] },
+  ])('rejects mutation of an already approved request %#', mutation => {
+    const request = createApprovalRequest({ gate: 'risky-action', taskId: 'task-1', stageId: 'stage-1', runId: 'run-1',
+      toolName: 'worker_run', args: {}, summary: 'Run', risks: ['write'], affectedPaths: [] })
+    const current = state()
+    current.approvals[request.id] = { decision: 'approved', actor: 'user', occurredAt: '2026-09-08T15:00:00.000Z',
+      requestDigest: request.requestDigest }
+    expect(authorizeTool(request, current)).toBe('allow')
+    Object.assign(request, mutation)
+    expect(authorizeTool(request, current)).toBe('deny')
+  })
   test('binds risky approvals to task, stage, run, tool, args, paths, and risks', () => {
     const first = createApprovalRequest({
       gate: 'risky-action', taskId: 'task-1', stageId: 'stage-1', runId: 'run-1',

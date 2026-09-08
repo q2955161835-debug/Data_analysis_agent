@@ -64,6 +64,7 @@ const READ_ONLY_TOOLS = new Set([
   'skill_list',
   'skill_load',
 ])
+const PROJECT_TOOLS = new Set([...READ_ONLY_TOOLS, 'workflow_plan', 'worker_run', 'scraping_run', 'delivery_publish'])
 
 
 function record(value: unknown): Record<string, unknown> | undefined {
@@ -150,7 +151,9 @@ function requestSummary(call: ProjectToolCall, risks: RiskClass[]): string {
 
 export function createPolicyEngine(options: PolicyEngineOptions): PolicyEngine {
   const requests = new Map<string, ApprovalRequest>()
-  const monotonic = (call: ProjectToolCall) => evaluateMonotonicBoundary(call, options)
+  const monotonic = (call: ProjectToolCall): ProjectMonotonicToolDecision => PROJECT_TOOLS.has(call.toolName)
+    ? evaluateMonotonicBoundary(call, options)
+    : { kind: 'deny', reason: 'POLICY_UNTRUSTED_TOOL_DENIED' }
 
   return {
     monotonic,
@@ -301,6 +304,7 @@ function dynamicBoundary(
   if (conversation !== undefined) return conversation
   const nativeRead = evaluateNativeTaskRead(call, options.workspaceRoot)
   if (nativeRead !== undefined) return nativeRead
+  if (!PROJECT_TOOLS.has(call.toolName)) return { kind: 'deny', reason: 'POLICY_UNTRUSTED_TOOL_DENIED' }
   if (!/^[\p{L}\p{N}._:-]{1,128}$/u.test(call.taskId)) {
     return { kind: 'deny', reason: 'POLICY_TASK_ID_REQUIRED' }
   }

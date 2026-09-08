@@ -13,6 +13,7 @@ import {
   type WorkflowEvent,
 } from '@data-analysis-agent/contracts'
 import type { ProjectToolDefinition } from '@data-analysis-agent/harness-adapter'
+import { terminateWorkerTree } from './worker-process.js'
 
 
 export interface ScopedWorkerRequest extends WorkerRequest {
@@ -115,7 +116,9 @@ function failure(
 
 
 function childEnvironment(pythonModuleRoot: string): NodeJS.ProcessEnv {
-  const environment: NodeJS.ProcessEnv = { PYTHONPATH: pythonModuleRoot }
+  const environment: NodeJS.ProcessEnv = {
+    PYTHONPATH: pythonModuleRoot, OPENBLAS_NUM_THREADS: '1', OMP_NUM_THREADS: '1', MKL_NUM_THREADS: '1',
+  }
   for (const key of ['PATH', 'Path', 'SystemRoot', 'SYSTEMROOT', 'TEMP', 'TMP', 'LANG', 'LC_ALL']) {
     const value = process.env[key]
     if (value !== undefined) environment[key] = value
@@ -172,6 +175,7 @@ export function createSubprocessWorkerExecutor(
     return new Promise<WorkerResponse>((resolve) => {
       let settled = false
       let terminalResponse: WorkerResponse | undefined
+      let termination: Promise<void> | undefined
       let outputBytes = 0
       const child = spawn(
         options.command,
@@ -181,12 +185,15 @@ export function createSubprocessWorkerExecutor(
           env: childEnvironment(options.pythonModuleRoot),
           stdio: ['ignore', 'pipe', 'pipe'],
           windowsHide: true,
+          detached: process.platform !== 'win32',
         },
       )
 
       let timer: NodeJS.Timeout
+      let terminationTimer: NodeJS.Timeout | undefined
       const cleanup = (): void => {
         clearTimeout(timer)
+        clearTimeout(terminationTimer)
         signal.removeEventListener('abort', onAbort)
       }
       const settle = (response: WorkerResponse): void => {
@@ -199,7 +206,13 @@ export function createSubprocessWorkerExecutor(
         if (settled || terminalResponse !== undefined) return
         terminalResponse = response
         cleanup()
-        if (child.exitCode === null) child.kill()
+        terminationTimer = setTimeout(() => settle(failure(
+          'WORKER_TERMINATION_FAILED', 'Worker process tree did not terminate within the cleanup limit', startedAt,
+        )), 6000)
+        termination = terminateWorkerTree(child)
+        void termination.catch(() => settle(failure(
+          'WORKER_TERMINATION_FAILED', 'Worker process tree could not be terminated', startedAt,
+        )))
       }
       const onAbort = (): void => terminate(
         failure('WORKER_CANCELLED', 'Worker execution was cancelled', startedAt),
@@ -217,6 +230,7 @@ export function createSubprocessWorkerExecutor(
         terminate(failure('WORKER_TIMEOUT', 'Worker execution timed out', startedAt, true))
       }, request.limits.timeoutSeconds * 1000)
       signal.addEventListener('abort', onAbort, { once: true })
+      if (signal.aborted) onAbort()
 
       child.once('error', error => settle(
         failure('WORKER_START_FAILED', `Worker process could not start: ${error.message}`, startedAt, true),
@@ -224,7 +238,11 @@ export function createSubprocessWorkerExecutor(
       child.once('close', code => {
         if (settled) return
         if (terminalResponse !== undefined) {
-          settle(terminalResponse)
+          const response = terminalResponse
+          void (async () => {
+            try { await termination; settle(response) }
+            catch { settle(failure('WORKER_TERMINATION_FAILED', 'Worker process tree could not be terminated', startedAt)) }
+          })()
           return
         }
         if (code !== 0) {
@@ -233,6 +251,7 @@ export function createSubprocessWorkerExecutor(
         }
         void (async () => {
           try {
+            if (process.platform !== 'win32') await terminateWorkerTree(child)
             const responseStats = await stat(responsePath)
             if (responseStats.size > request.limits.maxOutputBytes) {
               settle(failure('WORKER_RESPONSE_LIMIT', 'Worker response file limit exceeded', startedAt))

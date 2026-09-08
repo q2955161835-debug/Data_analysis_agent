@@ -165,6 +165,7 @@ export const workerRequestSchema: JSONSchemaType<WorkerRequest> = {
       properties: {
         timeoutSeconds: { type: 'integer', minimum: 1 },
         maxOutputBytes: { type: 'integer', minimum: 1 },
+        maxMemoryBytes: { type: 'integer', nullable: true, not: { type: 'null' }, minimum: 67108864, maximum: 8589934592 },
       },
     },
   },

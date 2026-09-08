@@ -52,6 +52,15 @@ def test_resolve_in_task_returns_resolved_in_root_path(tmp_path: Path) -> None:
     assert resolve_in_task(tmp_path, "input/data.csv", must_exist=True) == nested.resolve()
 
 
+@pytest.mark.parametrize('relative', [r'\\server\share\data.csv', 'C:outside.csv', 'input/data.csv:stream',
+                                     'input/NUL.csv', 'input/con.tar.gz', 'input/name.csv.', 'input/name.csv ',
+                                     'input/' + 'x' * 201, 'input/AUX/deep.csv'])
+def test_task_resolution_rejects_windows_ambiguous_components_before_io(tmp_path, relative):
+    with pytest.raises(ValueError):
+        resolve_in_task(tmp_path, relative)
+    assert list(tmp_path.iterdir()) == []
+
+
 def test_resolve_in_task_requires_existing_target_when_requested(tmp_path: Path) -> None:
     with pytest.raises(FileNotFoundError):
         resolve_in_task(tmp_path, "input/missing.csv", must_exist=True)

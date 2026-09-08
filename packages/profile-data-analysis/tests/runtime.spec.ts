@@ -33,7 +33,7 @@ describe('Data Analysis Profile runtime assembly', () => {
           .resolves.toEqual({ kind: 'deny', reason: 'POLICY_SKILL_NOT_APPROVED' })
       }
       await expect(policy({ name: 'pwsh', arguments: { command: 'Get-ChildItem', workdir: input } }, async () => ({ kind: 'ran' })))
-        .resolves.toEqual({ kind: 'deny', reason: 'POLICY_TASK_ID_REQUIRED' })
+        .resolves.toEqual({ kind: 'deny', reason: 'POLICY_UNTRUSTED_TOOL_DENIED' })
     } finally {
       dispose()
       await rm(workspaceRoot, { recursive: true, force: true })

@@ -77,6 +77,10 @@ corepack pnpm task:new -- --workspace 'D:\29551\数据分析工作区' --date 20
 
 Worker 输入声明 SHA-256 时，质量、统计、计量、企业分析及报告来源均在解析前核验同一份有界字节内容；不匹配时拒绝生成结果。来源账本和报告数值引用绑定实际读取的字节，输入后来改变不会被记作已用于计算的版本。
 
+Worker 的 `limits.maxMemoryBytes` 可选，默认 2 GiB，范围 64 MiB–8 GiB。Windows CLI 使用 Job Object 限制本次作业的总提交内存，退出时结束继承到该作业的后代；Linux 使用每进程 `RLIMIT_AS` 虚拟地址空间上限。Node 对 timeout、cancel 和输出超限回收本次进程树，清理失败返回错误。数值库线程数固定为 1。
+
+资源限制只保护已注册分析操作。任意 shell/code/custom tool 被不可覆盖的策略拒绝；Worker 自身仅允许可选 Playwright 安装包内的 Node 驱动作为子进程，其他启动器（包括可能经 Windows Store 激活代理脱离 Job 的 Python/venv 启动器）在创建前拒绝。这不构成可执行不受信任代码的系统沙箱。Windows 正式门禁：`powershell -NoProfile -ExecutionPolicy Bypass -File scripts/security-gates.ps1`。
+
 ## 当前能力
 
 | 阶段 | 当前 operation | 说明 |

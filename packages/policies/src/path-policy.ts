@@ -86,7 +86,9 @@ function isSafeRelativePath(value: string): boolean {
   if (normalized.length === 0 || normalized.includes('\0')) return false
   if (path.isAbsolute(value) || /^[a-z]:\//iu.test(normalized) || normalized.startsWith('//')) return false
   const parts = normalized.split('/').filter(part => part !== '' && part !== '.')
-  return !parts.includes('..')
+  return parts.every(part => part !== '..' && part.length <= 200 && part === part.trim()
+    && !/[<>:"|?*\u0000-\u001f]/u.test(part) && !/[. ]$/u.test(part)
+    && !/^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/iu.test(part))
 }
 
 

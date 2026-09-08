@@ -95,6 +95,8 @@ export function authorizeTool(
   request: ApprovalRequest,
   state: WorkflowState,
 ): 'allow' | 'deny' | 'ask' {
+  if (request.argsDigest !== approvalArgsDigest(request.args)
+    || request.requestDigest !== fingerprintApprovalRequest(request)) return 'deny'
   if (request.taskId !== state.taskId) return 'deny'
   if (
     request.gate === 'delivery'

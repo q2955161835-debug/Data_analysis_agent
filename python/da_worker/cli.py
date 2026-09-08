@@ -12,6 +12,7 @@ from pydantic import ValidationError
 
 from .contracts import WorkerRequest, WorkerResponse
 from .runner import run
+from .security.resources import ResourceGuardError, enforce_worker_resources
 
 
 def _failure_response(code: str, message: str, elapsed_ms: int) -> WorkerResponse:
@@ -62,7 +63,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         payload = json.loads(args.request.read_text(encoding="utf-8"))
         request = WorkerRequest.model_validate(payload)
+        enforce_worker_resources(request.limits.max_memory_bytes)
         response = run(request)
+    except ResourceGuardError:
+        response = _failure_response('WORKER_RESOURCE_GUARD_UNAVAILABLE',
+                                     'The worker resource guard could not be established',
+                                     max(0, round((perf_counter() - started) * 1000)))
+    except MemoryError:
+        response = _failure_response('WORKER_MEMORY_LIMIT_EXCEEDED',
+                                     'The worker memory limit was exceeded',
+                                     max(0, round((perf_counter() - started) * 1000)))
     except (OSError, json.JSONDecodeError, ValidationError, TypeError, ValueError):
         elapsed_ms = max(0, round((perf_counter() - started) * 1000))
         response = _failure_response(

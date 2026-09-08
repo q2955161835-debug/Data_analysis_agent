@@ -9,6 +9,7 @@ from pydantic import ValidationError
 from .contracts import WorkerRequest, WorkerResponse
 from .errors import WorkerFailure
 from .registry import OperationDefinition, OperationRegistry
+from .security.resources import ResourceGuardError
 
 
 OperationKey = tuple[str, str]
@@ -123,6 +124,12 @@ def run(
             details=exc.details,
             elapsed_ms=_elapsed_ms(started),
         )
+    except ResourceGuardError:
+        return _error_response(code="WORKER_SUBPROCESS_DENIED", message="The worker attempted an unsupported subprocess",
+                               retryable=False, elapsed_ms=_elapsed_ms(started))
+    except MemoryError:
+        return _error_response(code="WORKER_MEMORY_LIMIT_EXCEEDED", message="The worker memory limit was exceeded",
+                               retryable=False, elapsed_ms=_elapsed_ms(started))
     except Exception:
         return _error_response(
             code="WORKER_INTERNAL_ERROR",

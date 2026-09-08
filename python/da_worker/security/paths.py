@@ -68,6 +68,9 @@ def resolve_in_task(task_root: Path, relative: str, *, must_exist: bool = False)
     if not root.is_dir():
         raise NotADirectoryError(root)
     parts = _relative_parts(relative)
+    for part in parts:
+        if safe_name(part) != part:
+            raise ValueError("CONTRACT_PATH_INVALID: path components must be safe storage names")
     candidate = root
     for part in parts:
         candidate /= part

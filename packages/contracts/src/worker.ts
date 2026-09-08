@@ -3,6 +3,7 @@ import type { ArtifactRef } from './workflow.js'
 export interface WorkerLimits {
   timeoutSeconds: number
   maxOutputBytes: number
+  maxMemoryBytes?: number
 }
 
 export interface WorkerRequest {
