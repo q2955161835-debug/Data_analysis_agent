@@ -1,5 +1,13 @@
 # Data Analysis bundle layer. The plugin assembles policies and runtime observers
 # before registering Worker, acquisition, and delivery tools.
 - insert:
+    - id: data-analysis-core-skills
+      name: '@deepseek-ai/dsh-skill-filesystem'
+      config:
+        providerName: 'data-analysis-core'
+        includeDefaultRoots: false
+        customSkillDirs:
+          - !!js "process.getBuiltinModule('node:path').join(process.env.DA_PROJECT_ROOT ?? process.cwd(), 'skills', 'core')"
+
     - id: data-analysis-profile
       name: '@data-analysis-agent/profile'

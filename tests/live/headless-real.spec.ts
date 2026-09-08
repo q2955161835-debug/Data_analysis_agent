@@ -17,10 +17,13 @@ import {
   createLiveWorkerCalls,
   createWorkerDigestEnvironment,
   classifyDshFailure,
+  classifyNewSessionOwnership,
+  cleanupOwnedSessions,
   failureSessionEvidence,
   localPackageModuleUrl,
   profileCompositionPreflightArgs,
   parseLiveHeadlessOptions,
+  readOwnedSessions,
   readNewSession,
   remainingLiveBudget,
   runCommand,
@@ -353,6 +356,40 @@ describe('live Headless runner safety boundary', () => {
 
       expect(session.summary.sessionId).toBe(sessionId)
       expect(session.summary.eventTypes).toEqual(['session'])
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  test('collects and removes only new sessions bound to the exact task and time window', async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'live-headless-owned-sessions-'))
+    const taskRoot = path.resolve(root, 'trusted-task')
+    const foreignTaskRoot = path.resolve(root, 'foreign-task')
+    const createdAt = Date.now()
+    const ownedFiles: string[] = []
+    try {
+      for (const id of ['owned-one', 'owned-two']) {
+        const directory = path.join(root, harnessProjectKey(taskRoot), id)
+        const filename = path.join(directory, 'session.jsonl')
+        await mkdir(directory, { recursive: true })
+        await writeFile(filename, `${JSON.stringify({ type: 'session', version: 0, id, createdAt, cwd: taskRoot, delegationDepth: 0 })}\n`)
+        ownedFiles.push(filename)
+      }
+      const foreignDirectory = path.join(root, harnessProjectKey(foreignTaskRoot), 'foreign')
+      const foreignFile = path.join(foreignDirectory, 'session.jsonl')
+      await mkdir(foreignDirectory, { recursive: true })
+      await writeFile(foreignFile, `${JSON.stringify({ type: 'session', version: 0, id: 'foreign', createdAt, cwd: foreignTaskRoot, delegationDepth: 0 })}\n`)
+
+      expect(await readOwnedSessions(new Set(), root, taskRoot, createdAt, createdAt + 10)).toHaveLength(2)
+      expect(await classifyNewSessionOwnership(new Set(), root, taskRoot, root, createdAt, createdAt + 10)).toEqual({
+        newArtifacts: 3, decodedInWindow: 3, exactTaskRoot: 2, insideWorkspace: 1, outsideWorkspace: 0,
+      })
+      await expect(readNewSession(new Set(), root, taskRoot, createdAt, createdAt + 10))
+        .rejects.toThrow('LIVE_HEADLESS_SESSION_EVIDENCE_MISSING')
+      expect(await cleanupOwnedSessions(new Set(), root, taskRoot, createdAt, createdAt + 10))
+        .toEqual({ outcome: 'removed', artifacts: 2 })
+      for (const filename of ownedFiles) await expect(readFile(filename)).rejects.toBeDefined()
+      await expect(readFile(foreignFile, 'utf8')).resolves.toContain('foreign')
     } finally {
       await rm(root, { recursive: true, force: true })
     }

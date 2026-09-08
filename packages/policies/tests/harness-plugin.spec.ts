@@ -26,6 +26,20 @@ function workerCall(args: Record<string, unknown>): ProjectToolCall {
 
 
 describe('Harness policy approval summary', () => {
+  test('allows workflow_plan to reach its internal official approval gate before state exists', () => {
+    const engine = createPolicyEngine({
+      taskId: 'task-policy',
+      taskRoot: 'D:\\trusted-task',
+      getState: () => { throw new Error('no plan exists yet') },
+    })
+
+    expect(engine.evaluate({
+      toolName: 'workflow_plan',
+      taskId: 'task-policy',
+      args: { taskId: 'task-policy', taskRoot: 'D:\\trusted-task', plan: { planVersion: 1 } },
+    })).toEqual({ kind: 'allow' })
+  })
+
   test('binds a risky worker ask summary to its canonical full arguments digest', () => {
     const args = {
       taskId: 'task-policy', taskRoot: 'D:\\trusted-task', stageId: 'S001-quality-profile', runId: 'live-quality-001',
@@ -44,5 +58,33 @@ describe('Harness policy approval summary', () => {
       kind: 'ask',
       summary: expect.stringContaining(approvalArgsDigest(changed)),
     }))
+  })
+
+  test('lets validated delivery reach its internal exact approval gate', () => {
+    const approvedState = state()
+    approvedState.artifacts.push({
+      path: 'output/acceptance/validation.json',
+      sha256: 'a'.repeat(64),
+      bytes: 2,
+      mediaType: 'application/vnd.da.validation+json',
+      createdAt: '2026-08-17T05:00:00.000Z',
+    })
+    const engine = createPolicyEngine({
+      taskId: 'task-policy',
+      taskRoot: 'D:\\trusted-task',
+      getState: () => approvedState,
+    })
+
+    expect(engine.evaluate({
+      toolName: 'delivery_publish',
+      taskId: 'task-policy',
+      stageId: 'S001-quality-profile',
+      runId: 'live-delivery-001',
+      args: {
+        taskId: 'task-policy', taskRoot: 'D:\\trusted-task',
+        stageId: 'S001-quality-profile', runId: 'live-delivery-001',
+        artifacts: [{ path: 'output/candidate/run/manifest.json', sha256: 'b'.repeat(64) }],
+      },
+    })).toEqual({ kind: 'allow' })
   })
 })

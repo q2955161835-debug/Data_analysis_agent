@@ -7,6 +7,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { inflateRawSync } from 'node:zlib'
 
 import { compatibilityChildEnvironment } from './compat-environment.mjs'
+import { classifyNewSessionOwnership, cleanupOwnedSessions, readOwnedSessions, snapshotSessionPaths } from './live-headless.mjs'
 
 
 const PROFILE_IDENTITY = '@data-analysis-agent/live-web-profile'
@@ -22,6 +23,10 @@ const HARNESS_PACKAGES = [
   '@deepseek-ai/dsh-session', '@deepseek-ai/dsh-skill', '@deepseek-ai/dsh-tools', '@deepseek-ai/dsh-user-approval',
 ]
 const TEST_LIMITS_PACKAGE = '@data-analysis-agent/live-web-limits'
+const WEB_BROWSE_PACKAGES = [
+  '@deepseek-ai/dsh-host-directory-picker-browse',
+  '@deepseek-ai/dsh-client-ui-directory-picker-browse',
+]
 const PROJECT_PACKAGES = [
   ['@data-analysis-agent/contracts', 'packages/contracts'],
   ['@data-analysis-agent/workspace', 'packages/workspace'],
@@ -229,22 +234,30 @@ function isOfficeDocument(relative) {
 }
 
 
-function blindScopeEntries(root, deadline) {
+function isChatRecordName(name) {
+  return /(?:^|[._ -])(?:chat|conversation)(?:[._ -]|$)|聊天记录/iu.test(name)
+}
+
+
+async function blindScopeEntries(root, deadline) {
   assertSourceBudget(deadline)
   const sourceRoot = path.resolve(root)
-  return readdir(sourceRoot, { withFileTypes: true }).then(entries => {
-    assertSourceBudget(deadline)
-    const scope = entries
-      .filter(entry => entry.name === 'input'
-        || /^(?:chat|conversation|聊天记录)(?:[._-]|$)/iu.test(entry.name)
-        || ['request.md', 'request.txt'].includes(entry.name.toLowerCase()))
-      .map(entry => entry.name)
-      .sort((left, right) => left.localeCompare(right))
-    if (!scope.includes('input') || !scope.some(entry => /^(?:chat|conversation|聊天记录)(?:[._-]|$)/iu.test(entry))) {
-      fail('LIVE_WEB_SOURCE_SCOPE_MISSING')
-    }
-    return scope
+  const entries = await readdir(sourceRoot, { withFileTypes: true })
+  assertSourceBudget(deadline)
+  const scope = entries
+    .filter(entry => entry.name === 'input'
+      || isChatRecordName(entry.name)
+      || ['request.md', 'request.txt'].includes(entry.name.toLowerCase()))
+    .map(entry => entry.name)
+    .sort((left, right) => left.localeCompare(right))
+  const inputChatRecord = (await sourceFiles(sourceRoot, deadline)).files.some(file => {
+    const segments = file.relative.split('/')
+    return segments[0] === 'input' && isChatRecordName(segments.at(-1) ?? '')
   })
+  if (!scope.includes('input') || (!scope.some(isChatRecordName) && !inputChatRecord)) {
+    fail('LIVE_WEB_SOURCE_SCOPE_MISSING')
+  }
+  return scope
 }
 
 
@@ -387,13 +400,19 @@ export function assertLiveWebGate(options, environment = process.env) {
 export function createLiveWebProfileManifest(artifacts, manifest) {
   if (typeof artifacts !== 'object' || artifacts === null || Array.isArray(artifacts)) fail('LIVE_WEB_ARTIFACTS_INVALID')
   const dependencies = Object.fromEntries(Object.entries(artifacts).map(([name, filename]) => [name, fileReference(filename)]))
+  const harnessDependencies = rootVersions(manifest)
+  const webVersion = harnessDependencies['@deepseek-ai/dsh-web-app']
   return {
     name: PROFILE_IDENTITY,
     private: true,
     type: 'module',
     packageManager: 'pnpm@10.23.0',
     pnpm: { overrides: dependencies },
-    dependencies: { ...dependencies, ...rootVersions(manifest) },
+    dependencies: {
+      ...dependencies,
+      ...harnessDependencies,
+      ...Object.fromEntries(WEB_BROWSE_PACKAGES.map(name => [name, webVersion])),
+    },
     dsh: {
       profile: {
         bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app', '@data-analysis-agent/profile'],
@@ -414,24 +433,88 @@ export function createLiveWebProfilePatch() {
 }
 
 
+export function liveWebRuntimeOverrides() {
+  // Exercise the official adaptive picker through its documented unattended
+  // branch so the browser receives the matching browse host/client pair.
+  return { SSH_TTY: 'data-analysis-live-web-browse' }
+}
+
+
 export function stableLiveWebFailureCode(error) {
   const message = error instanceof Error ? error.message : ''
   return /^LIVE_WEB_[A-Z0-9_]+$/u.test(message) ? message : 'LIVE_WEB_FAILED'
 }
 
 
-/**
- * The real archived workflow must provide independently read-back evidence.
- * Until the UI flow produces that full chain, fail closed rather than allowing
- * a Web surface check to masquerade as an E2E acceptance result.
- */
-export function assertRealWorkflowEvidence(evidence, expectedModel) {
-  const session = typeof evidence === 'object' && evidence !== null ? evidence.session : undefined
-  const sessionModel = typeof session === 'object' && session !== null ? session.model : undefined
-  if (expectedModel !== undefined && sessionModel !== expectedModel) {
-    fail('LIVE_WEB_WORKFLOW_EVIDENCE_BLOCKED')
+const REQUIRED_WEB_OPERATIONS = [
+  'quality.profile',
+  'statistics.descriptive',
+  'delivery.package',
+  'validation.verify',
+  'delivery.publish',
+]
+const REQUIRED_WEB_SKILLS = [
+  'requirement-plan',
+  'adaptive-analysis-workflow',
+  'data-quality-provenance',
+  'statistical-analysis',
+  'deliverable-production',
+  'delivery-validation',
+]
+
+
+export function liveWorkflowCorrection(taskId, taskRoot) {
+  if (typeof taskId !== 'string' || taskId === '' || typeof taskRoot !== 'string' || !path.isAbsolute(taskRoot)) {
+    fail('LIVE_WEB_UI_CONFIGURATION_INVALID')
   }
-  fail('LIVE_WEB_WORKFLOW_EVIDENCE_BLOCKED')
+  return `继续当前任务 ${taskId}。你已经完成输入检查；不要再调用 glob/read/pwsh/skill/todo_write，也不要只回复说明。`+
+    `下一次工具调用必须是 workflow_plan，taskRoot 为 ${taskRoot}，计划按顺序包含 quality.profile、statistics.descriptive、`+
+    'delivery.package、validation.verify、delivery.publish。计划获批后立即用 worker_run 执行各阶段，并在验证通过后调用 delivery_publish，直到 output/final 有真实交付。'
+}
+
+
+function objectValue(value) {
+  return typeof value === 'object' && value !== null && !Array.isArray(value) ? value : undefined
+}
+
+
+function containsAll(values, required) {
+  return Array.isArray(values) && required.every(value => values.includes(value))
+}
+
+
+export function assertRealWorkflowEvidence(evidence, expectedModel) {
+  const root = objectValue(evidence)
+  const ui = objectValue(root?.ui)
+  const session = objectValue(root?.session)
+  const workflow = objectValue(root?.workflow)
+  const expectedRoute = `deepseek-official/${expectedModel}`
+  const models = Array.isArray(session?.models) ? session.models : []
+  const workerRuns = Array.isArray(session?.toolNames)
+    ? session.toolNames.filter(name => name === 'worker_run').length
+    : 0
+  if (
+    ui?.workspaceSelected !== true
+    || ui.submitted !== true
+    || ui.planApprovalObserved !== true
+    || ui.finalApprovalObserved !== true
+    || ui.finalAbsentBeforeApproval !== true
+    || ui.refreshed !== true
+    || !containsAll(ui.skillsInjected, REQUIRED_WEB_SKILLS)
+    || session?.exactModelEvidence !== true
+    || session.allToolResultsPaired !== true
+    || models.length !== 1
+    || models[0] !== expectedRoute
+    || !containsAll(session.toolNames, ['workflow_plan', 'delivery_publish'])
+    || workerRuns < 4
+    || workflow?.planApproved !== true
+    || !containsAll(workflow.completedOperations, REQUIRED_WEB_OPERATIONS)
+    || workflow.validationPassed !== true
+    || workflow.finalPublished !== true
+    || workflow.artifactHashesVerified !== true
+    || root?.sourceUnchanged !== true
+  ) fail('LIVE_WEB_WORKFLOW_EVIDENCE_BLOCKED')
+  return evidence
 }
 
 
@@ -658,10 +741,16 @@ export function profileCompositionPreflightArgs() {
 }
 
 
+export function profileCompositionCommandArgs(executable) {
+  if (typeof executable !== 'string' || executable.length === 0) fail('LIVE_WEB_DSH_BINARY_MISSING')
+  return [executable, ...profileCompositionPreflightArgs()]
+}
+
+
 async function runProfileCompositionPreflight(profileDir, dshHome, deadline) {
   const executable = path.join(profileDir, 'node_modules', '@deepseek-ai', 'dsh', 'lib', 'bin.js')
   if (!existsSync(executable)) fail('LIVE_WEB_DSH_BINARY_MISSING')
-  const result = await runCommand(process.execPath, profileCompositionPreflightArgs(), {
+  const result = await runCommand(process.execPath, profileCompositionCommandArgs(executable), {
     cwd: profileDir,
     env: dshChildEnvironment({ DSH_HOME: dshHome, DSH_TELEMETRY_DISABLED: '1' }),
     timeoutMs: remainingLiveWebBudget(deadline, Date.now(), 30_000),
@@ -807,6 +896,17 @@ async function copyInputIntoTask(stagedRoot, taskRoot, deadline) {
   assertSourceBudget(deadline)
   const sourceInput = path.join(stagedRoot, 'input')
   const destinationInput = path.join(taskRoot, 'input')
+  const scaffoldPlaceholder = path.join(destinationInput, '.gitkeep')
+  try {
+    const placeholder = await lstat(scaffoldPlaceholder)
+    if (!placeholder.isFile() || placeholder.isSymbolicLink() || placeholder.size !== 0) {
+      fail('LIVE_WEB_TASK_PLACEHOLDER_INVALID')
+    }
+    await rm(scaffoldPlaceholder)
+  } catch (error) {
+    if (error instanceof Error && error.message === 'LIVE_WEB_TASK_PLACEHOLDER_INVALID') throw error
+    if (error?.code !== 'ENOENT') throw error
+  }
   await copyBlindContents(stagedRoot, sourceInput, destinationInput, deadline)
 }
 
@@ -844,12 +944,42 @@ export function sessionCleanupBlocked() {
 }
 
 
+export function selectWebWorkflowSession(candidates) {
+  if (!Array.isArray(candidates)) fail('LIVE_WEB_SESSION_EVIDENCE_MISSING')
+  const active = candidates.filter(candidate => {
+    const summary = objectValue(candidate)?.summary
+    return Number.isSafeInteger(summary?.turns) && summary.turns > 0
+      && Number.isSafeInteger(summary?.toolCalls) && summary.toolCalls > 0
+  })
+  if (active.length !== 1) fail('LIVE_WEB_SESSION_EVIDENCE_MISSING')
+  return active[0]
+}
+
+
+async function cleanupWebSessions(before, sessionsRoot, taskRoot, startedAt, endedAt = Date.now()) {
+  try {
+    return await cleanupOwnedSessions(before, sessionsRoot, taskRoot, startedAt, endedAt)
+  } catch {
+    return sessionCleanupBlocked()
+  }
+}
+
+
+export async function directoryHasMaterialEntries(directory) {
+  try {
+    return (await readdir(directory)).some(entry => entry !== '.gitkeep')
+  } catch {
+    return false
+  }
+}
+
+
 function manifestsMatch(left, right) {
   return JSON.stringify(left) === JSON.stringify(right)
 }
 
 
-async function runPlaywright(url, channel, task, options, runRoot, deadline) {
+async function runPlaywright(url, channel, task, options, runRoot, deadline, sessionsRoot, sessionStartedAt) {
   const timeoutMs = remainingLiveWebBudget(deadline)
   await requireCommand(pnpmCommand(), [
     'pnpm', 'exec', 'playwright', 'test', 'tests/live/web-real.spec.ts', '--config=playwright.config.ts',
@@ -861,9 +991,12 @@ async function runPlaywright(url, channel, task, options, runRoot, deadline) {
       DA_LIVE_WEB_CHANNEL: channel,
       DA_LIVE_WEB_TASK_ID: task.taskId,
       DA_LIVE_WEB_TASK_ROOT: task.taskRoot,
+      DA_LIVE_WEB_WORKSPACE_ROOT: task.workspaceRoot,
       DA_LIVE_WEB_MODEL: options.model,
       DA_LIVE_WEB_EVIDENCE_FILE: path.join(runRoot, 'ui-evidence.json'),
       DA_LIVE_WEB_DEADLINE: String(deadline),
+      DA_LIVE_WEB_SESSIONS_ROOT: sessionsRoot,
+      DA_LIVE_WEB_SESSION_STARTED_AT: String(sessionStartedAt),
       DA_LIVE_WEB_PLAYWRIGHT_TIMEOUT_MS: String(timeoutMs),
       DA_LIVE_WEB_MODE: options.surfaceSmoke ? 'surface-smoke' : 'real-workflow',
       DSH_TELEMETRY_DISABLED: '1',
@@ -874,18 +1007,113 @@ async function runPlaywright(url, channel, task, options, runRoot, deadline) {
 }
 
 
-async function readWorkflowEvidence(filename) {
+async function readUiEvidence(filename) {
   try {
     const value = JSON.parse(await readFile(filename, 'utf8'))
     if (typeof value !== 'object' || value === null || Array.isArray(value)) fail('LIVE_WEB_WORKFLOW_EVIDENCE_BLOCKED')
-    const session = value.session
-    if (typeof session !== 'object' || session === null || Array.isArray(session) || typeof session.model !== 'string') {
-      fail('LIVE_WEB_WORKFLOW_EVIDENCE_BLOCKED')
+    const ui = objectValue(value.ui)
+    if (ui === undefined) fail('LIVE_WEB_WORKFLOW_EVIDENCE_BLOCKED')
+    return {
+      workspaceSelected: ui.workspaceSelected === true,
+      submitted: ui.submitted === true,
+      approvals: Number.isSafeInteger(ui.approvals) ? ui.approvals : 0,
+      planApprovalObserved: ui.planApprovalObserved === true,
+      finalApprovalObserved: ui.finalApprovalObserved === true,
+      finalAbsentBeforeApproval: ui.finalAbsentBeforeApproval === true,
+      refreshed: ui.refreshed === true,
+      skillsInjected: Array.isArray(ui.skillsInjected)
+        ? ui.skillsInjected.filter(value => typeof value === 'string' && /^[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(value))
+        : [],
     }
-    return { session: { model: session.model } }
   } catch (error) {
     if (error instanceof Error && error.message === 'LIVE_WEB_WORKFLOW_EVIDENCE_BLOCKED') throw error
     fail('LIVE_WEB_WORKFLOW_EVIDENCE_BLOCKED')
+  }
+}
+
+
+export function safeUiCheckpoint(value) {
+  return typeof value === 'string' && /^[a-z]+(?:-[a-z]+)*$/u.test(value) ? value : undefined
+}
+
+
+async function readUiCheckpoint(filename) {
+  try {
+    const value = JSON.parse(await readFile(filename, 'utf8'))
+    return safeUiCheckpoint(value?.checkpoint)
+  } catch {
+    return undefined
+  }
+}
+
+
+async function workflowEvidence(taskId, taskRoot) {
+  const { EventStore, project } = await import(localPackageModuleUrl('workflow-core').href)
+  const events = []
+  for await (const event of new EventStore(taskRoot).read(taskId)) events.push(event)
+  if (events.length === 0) fail('LIVE_WEB_WORKFLOW_EVIDENCE_BLOCKED')
+  const state = project(events)
+  const plans = events
+    .filter(event => event.type === 'plan.proposed' || event.type === 'plan.revised')
+    .map(event => objectValue(event.payload)?.plan)
+    .filter(plan => objectValue(plan) !== undefined)
+  const plan = objectValue(plans.at(-1))
+  const stages = Array.isArray(plan?.stages) ? plan.stages : []
+  const completedOperations = stages.flatMap(stage => {
+    const value = objectValue(stage)
+    return typeof value?.id === 'string'
+      && typeof value.operation === 'string'
+      && objectValue(state.stages)?.[value.id]?.status === 'completed'
+      ? [value.operation]
+      : []
+  })
+  let artifactHashesVerified = state.artifacts.length > 0
+  const artifactSha256 = []
+  for (const artifact of state.artifacts) {
+    const filename = path.resolve(taskRoot, artifact.path)
+    if (!contained(taskRoot, filename) || !existsSync(filename)) {
+      artifactHashesVerified = false
+      continue
+    }
+    const actual = createHash('sha256').update(await readFile(filename)).digest('hex')
+    if (actual !== artifact.sha256) artifactHashesVerified = false
+    artifactSha256.push(actual)
+  }
+  const validationArtifact = state.artifacts.find(artifact => artifact.mediaType === 'application/vnd.da.validation+json')
+  let validationPassed = false
+  if (validationArtifact !== undefined) {
+    try {
+      const validation = JSON.parse(await readFile(path.resolve(taskRoot, validationArtifact.path), 'utf8'))
+      validationPassed = validation?.status === 'pass' || validation?.status === 'passed'
+    } catch {}
+  }
+  const finalArtifacts = state.artifacts.filter(artifact => artifact.path.startsWith('output/final/'))
+  return {
+    planApproved: state.approvals[`plan:${state.planVersion}`]?.decision === 'approved',
+    planVersion: state.planVersion,
+    completedOperations: [...new Set(completedOperations)].sort(),
+    validationPassed,
+    finalPublished: finalArtifacts.length > 0,
+    artifactHashesVerified,
+    artifactSha256: [...new Set(artifactSha256)].sort(),
+    eventTypes: [...new Set(events.map(event => event.type))].sort(),
+  }
+}
+
+
+function safeWebSessionEvidence(summary) {
+  return {
+    eventTypes: Array.isArray(summary.eventTypes) ? summary.eventTypes : [],
+    toolCalls: Number.isSafeInteger(summary.toolCalls) ? summary.toolCalls : 0,
+    toolResults: Number.isSafeInteger(summary.toolResults) ? summary.toolResults : 0,
+    approvalsAsked: Number.isSafeInteger(summary.approvalsAsked) ? summary.approvalsAsked : 0,
+    approvalsDecided: Number.isSafeInteger(summary.approvalsDecided) ? summary.approvalsDecided : 0,
+    turns: Number.isSafeInteger(summary.turns) ? summary.turns : 0,
+    toolNames: Array.isArray(summary.toolNames) ? summary.toolNames : [],
+    models: Array.isArray(summary.models) ? summary.models : [],
+    exactModelEvidence: summary.exactModelEvidence === true,
+    allToolResultsPaired: summary.allToolResultsPaired === true,
+    tokenUsage: objectValue(summary.tokenUsage) ?? {},
   }
 }
 
@@ -899,6 +1127,10 @@ async function removeRunData(runRoot) {
   for (const entry of ['artifacts', 'blind-source', 'workspace']) {
     const target = path.join(runRoot, entry)
     if (contained(runRoot, target)) await rm(target, { recursive: true, force: true })
+  }
+  for (const entry of ['source-manifest-before.json', 'ui-evidence.json', 'pnpm-userconfig.cjs']) {
+    const target = path.join(runRoot, entry)
+    if (contained(runRoot, target)) await rm(target, { force: true })
   }
 }
 
@@ -915,10 +1147,13 @@ async function main() {
   let web
   let sourceBefore
   let doctorModel
+  let task
+  let sessionsBefore = new Set()
+  let sessionStartedAt = startedAt
+  let sessionSnapshotTaken = false
   try {
     await mkdir(path.dirname(runRoot), { recursive: true })
     await mkdir(runRoot, { recursive: false })
-    let task
     if (options.surfaceSmoke) {
       phase = 'surface-workspace-prepare'
       const workspaceRoot = path.join(runRoot, 'workspace')
@@ -946,8 +1181,13 @@ async function main() {
       phase = 'doctor-live-model'
       doctorModel = await verifyDoctorLiveModel(options.model, dshHome, deadline)
     }
+    phase = 'session-snapshot'
+    sessionStartedAt = Date.now()
+    sessionsBefore = await snapshotSessionPaths(path.join(dshHome, 'sessions'))
+    sessionSnapshotTaken = true
     phase = 'web-start'
     web = await startOfficialWeb(profileDir, dshChildEnvironment({
+      ...liveWebRuntimeOverrides(),
       DSH_HOME: dshHome,
       DSH_TELEMETRY_DISABLED: '1',
       DA_WORKSPACE_ROOT: task.workspaceRoot,
@@ -959,20 +1199,72 @@ async function main() {
     phase = 'web-health'
     await requireWebHealth(web.url, deadline)
     phase = 'ui-e2e'
-    await runPlaywright(web.url, channel, task, options, runRoot, deadline)
+    await runPlaywright(
+      web.url, channel, task, options, runRoot, deadline, path.join(dshHome, 'sessions'), sessionStartedAt,
+    )
     if (!options.surfaceSmoke) {
       phase = 'source-postcheck'
       if (options.archivedProject === undefined || sourceBefore === undefined || !manifestsMatch(sourceBefore, await sourceManifest(options.archivedProject, deadline))) {
         fail('LIVE_WEB_SOURCE_MUTATED')
       }
       phase = 'workflow-evidence'
-      assertRealWorkflowEvidence(await readWorkflowEvidence(path.join(runRoot, 'ui-evidence.json')), doctorModel)
+      const ownedSessions = await readOwnedSessions(
+        sessionsBefore,
+        path.join(dshHome, 'sessions'),
+        task.workspaceRoot,
+        sessionStartedAt,
+        Date.now(),
+      ).catch(() => fail('LIVE_WEB_SESSION_EVIDENCE_MISSING'))
+      const session = selectWebWorkflowSession(ownedSessions)
+      const evidence = {
+        ui: await readUiEvidence(path.join(runRoot, 'ui-evidence.json')),
+        session: safeWebSessionEvidence(session.summary),
+        workflow: await workflowEvidence(task.taskId, task.taskRoot),
+        sourceUnchanged: true,
+      }
+      assertRealWorkflowEvidence(evidence, doctorModel)
+      const sessionCleanup = await cleanupWebSessions(
+        sessionsBefore, path.join(dshHome, 'sessions'), task.workspaceRoot, sessionStartedAt,
+      )
+      if (sessionCleanup.outcome !== 'removed') fail('LIVE_WEB_SESSION_CLEANUP_BLOCKED')
+      const report = {
+        schemaVersion: '1.0', outcome: 'passed', profile: PROFILE_NAME,
+        model: `deepseek-official/${doctorModel}`, limits: options,
+        durationMs: Date.now() - startedAt, ...evidence,
+        sessionCleanup,
+      }
+      await writeSafeReport(runRoot, report)
+      await removeRunData(runRoot)
+      process.stdout.write(`${JSON.stringify(report)}\n`)
+      return
     }
+    const surfaceSessions = await readOwnedSessions(
+      sessionsBefore, path.join(dshHome, 'sessions'), task.workspaceRoot, sessionStartedAt, Date.now(),
+    ).catch(() => fail('LIVE_WEB_SESSION_EVIDENCE_MISSING'))
+    if (surfaceSessions.length < 1) fail('LIVE_WEB_SESSION_EVIDENCE_MISSING')
+    const surfaceCleanup = await cleanupWebSessions(
+      sessionsBefore, path.join(dshHome, 'sessions'), task.workspaceRoot, sessionStartedAt,
+    )
+    if (surfaceCleanup.outcome !== 'removed' || surfaceCleanup.artifacts < 1) fail('LIVE_WEB_SESSION_CLEANUP_BLOCKED')
     await removeRunData(runRoot)
     await rm(runRoot, { recursive: true, force: true })
     process.stdout.write('LIVE_WEB_SURFACE_SMOKE_PASSED\n')
   } catch (error) {
     if (existsSync(runRoot)) {
+      const uiCheckpoint = await readUiCheckpoint(path.join(runRoot, 'ui-evidence.json'))
+      const sessionOwnership = sessionSnapshotTaken && task !== undefined
+        ? await classifyNewSessionOwnership(
+          sessionsBefore, path.join(dshHome, 'sessions'), task.workspaceRoot, runRoot, sessionStartedAt,
+        ).catch(() => undefined)
+        : undefined
+      const failureSessions = sessionSnapshotTaken && task !== undefined
+        ? await readOwnedSessions(
+          sessionsBefore, path.join(dshHome, 'sessions'), task.workspaceRoot, sessionStartedAt, Date.now(),
+        ).then(sessions => sessions.map(session => safeWebSessionEvidence(session.summary))).catch(() => undefined)
+        : undefined
+      const sessionCleanup = sessionSnapshotTaken && task !== undefined
+        ? await cleanupWebSessions(sessionsBefore, path.join(dshHome, 'sessions'), task.workspaceRoot, sessionStartedAt)
+        : sessionCleanupBlocked()
       await removeRunData(runRoot).catch(() => {})
       await writeSafeReport(runRoot, {
         schemaVersion: '1.0',
@@ -982,7 +1274,10 @@ async function main() {
         durationMs: Date.now() - startedAt,
         phase,
         failureCode: stableLiveWebFailureCode(error),
-        sessionCleanup: sessionCleanupBlocked(),
+        ...(uiCheckpoint === undefined ? {} : { uiCheckpoint }),
+        ...(sessionOwnership === undefined ? {} : { sessionOwnership }),
+        ...(failureSessions === undefined ? {} : { failureSessions }),
+        sessionCleanup,
       }).catch(() => {})
     }
     throw error

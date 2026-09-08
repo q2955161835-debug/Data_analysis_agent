@@ -5,17 +5,20 @@ import type { WorkflowState } from '@data-analysis-agent/workflow-core'
 import { createDeliveryTool, type DeliveryPublishRequest } from './delivery-tool.js'
 import { createScrapingTool } from './scraping-tool.js'
 import { createWorkerTool, type ScopedWorkerRequest, type WorkerExecutor } from './worker-tool.js'
+import { createWorkflowPlanTool, type WorkflowPlanRequest } from './workflow-plan-tool.js'
 
 
 export * from './delivery-tool.js'
 export * from './scraping-tool.js'
 export * from './worker-tool.js'
+export * from './workflow-plan-tool.js'
 
 
 export interface DataAnalysisTools {
   worker_run(args: ScopedWorkerRequest): Promise<WorkerResponse>
   scraping_run(args: ScopedWorkerRequest & { capability: 'acquisition' }): Promise<WorkerResponse>
   delivery_publish(args: DeliveryPublishRequest): Promise<{ published: ArtifactRecord[] }>
+  workflow_plan(args: WorkflowPlanRequest): Promise<{ planVersion: number; decision: 'approved' | 'denied' | 'cancelled' }>
 }
 
 
@@ -33,9 +36,17 @@ export function installDataAnalysisTools(
   options: DataAnalysisToolsOptions,
 ): () => void {
   const definitions = [
+    createWorkflowPlanTool({
+      taskRootFor: options.taskRootFor,
+      requestApproval: request => bridge.requestApproval(request),
+      ...(options.now === undefined ? {} : { now: options.now }),
+    }),
     createWorkerTool(options),
     createScrapingTool(options),
-    createDeliveryTool(options),
+    createDeliveryTool({
+      ...options,
+      requestApproval: request => bridge.requestApproval(request),
+    }),
   ]
   const disposers = definitions.map(definition => bridge.registerTool(definition))
   return () => {

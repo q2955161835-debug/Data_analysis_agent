@@ -1,9 +1,10 @@
-import { access, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { access, mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { EventEmitter } from 'node:events'
 import path from 'node:path'
 import { deflateRawSync } from 'node:zlib'
 
 import { expect, test } from '@playwright/test'
+import { readOwnedSessions } from '../../scripts/live-headless.mjs'
 
 import {
   assertLiveWebGate,
@@ -13,7 +14,10 @@ import {
   createLiveWebProfilePatch,
   classifyWebBootFailure,
   cleanupOwnedLiveWebResources,
+  directoryHasMaterialEntries,
   inspectArchivedProject,
+  liveWebRuntimeOverrides,
+  liveWorkflowCorrection,
   createLiveWebProfileManifest,
   remainingLiveWebBudget,
   sourceManifest,
@@ -21,8 +25,11 @@ import {
   parseLiveWebOptions,
   parseOfficialWebUrl,
   prepareBlindTask,
+  profileCompositionCommandArgs,
   profileCompositionPreflightArgs,
   resolveLiveDoctorModel,
+  safeUiCheckpoint,
+  selectWebWorkflowSession,
   stopOwnedProcess,
 } from '../../scripts/live-web.mjs'
 
@@ -46,7 +53,61 @@ function liveWebUrl(): string | undefined {
 async function writeUiEvidence(evidence: Record<string, unknown>): Promise<void> {
   const filename = process.env.DA_LIVE_WEB_EVIDENCE_FILE
   if (typeof filename !== 'string' || filename === '') return
-  await writeFile(filename, `${JSON.stringify(evidence)}\n`, { encoding: 'utf8', flag: 'wx' })
+  await writeFile(filename, `${JSON.stringify(evidence)}\n`, { encoding: 'utf8', flag: 'w' })
+}
+
+
+async function writeUiCheckpoint(checkpoint: string): Promise<void> {
+  await writeUiEvidence({ schemaVersion: '1.0', checkpoint })
+}
+
+
+async function requireExactWorkspaceSession(workspaceRoot: string): Promise<void> {
+  const sessionsRoot = process.env.DA_LIVE_WEB_SESSIONS_ROOT
+  const startedAt = Number(process.env.DA_LIVE_WEB_SESSION_STARTED_AT)
+  if (typeof sessionsRoot !== 'string' || !path.isAbsolute(sessionsRoot) || !Number.isSafeInteger(startedAt)) {
+    throw new Error('LIVE_WEB_UI_CONFIGURATION_INVALID')
+  }
+  await expect.poll(async () => (
+    await readOwnedSessions(new Set(), sessionsRoot, workspaceRoot, startedAt, Date.now())
+  ).length, { timeout: 15_000 }).toBeGreaterThan(0)
+}
+
+
+async function scheduleNewSession(page: import('@playwright/test').Page): Promise<void> {
+  const scheduled = await page.evaluate(() => {
+    const labels = new Set(['New Session', '新建会话'])
+    const buttons = [...document.querySelectorAll('button')]
+      .filter(button => labels.has(button.textContent?.trim() ?? '') && button.getClientRects().length > 0)
+    if (buttons.length !== 1) return false
+    const button = buttons[0]
+    setTimeout(() => button.click(), 0)
+    return true
+  })
+  if (!scheduled) throw new Error('LIVE_WEB_UI_NEW_SESSION_UNAVAILABLE')
+}
+
+
+const REQUIRED_LIVE_SKILLS = [
+  'requirement-plan',
+  'adaptive-analysis-workflow',
+  'data-quality-provenance',
+  'statistical-analysis',
+  'deliverable-production',
+  'delivery-validation',
+] as const
+
+
+function liveWorkflowPrompt(taskId: string, taskRoot: string): string {
+  const invocations = REQUIRED_LIVE_SKILLS.map(name => `/${name}`).join(' ')
+  return `${invocations}\n请把当前工作区当作唯一任务边界，完成归档项目的真实数据分析并发布最终交付。` +
+    `任务 ID 是 ${taskId}，taskRoot 是 ${taskRoot}。先读取 input/初始文件/聊天记录.txt 和 input/ 内的初始文件，恢复原始需求；` +
+    '不要读取工作区外内容，不联网，不向我追问可自行判断的细节。必须先用 workflow_plan 提交并等待批准，计划至少包含按顺序依赖的 ' +
+    'quality.profile、statistics.descriptive、delivery.package、validation.verify、delivery.publish。' +
+    '质量阶段先从实际表头构造字段定义；统计阶段选择真实数值字段；交付至少生成 docx。' +
+    'delivery.package、validation.verify 和 delivery.publish 必须使用同一个 candidate runId，且使用工具返回的精确 artifact path、sha256、mediaType。' +
+    '每个 worker_run 都写入该阶段独立目录；validation 写 output/acceptance；最后只有验证通过后才调用 delivery_publish。' +
+    '完成前自行处理所有工具结果并确保 output/final 有可读交付。'
 }
 
 
@@ -152,6 +213,9 @@ test.describe('live Web runner safety boundary', () => {
     expect(manifest.dependencies['@data-analysis-agent/profile']).toBe('file:../artifacts/profile.tgz')
     expect(manifest.dependencies['@data-analysis-agent/live-web-limits']).toBe('file:../artifacts/limits.tgz')
     expect(createLiveWebProfilePatch()).toContain("name: '@data-analysis-agent/live-web-limits'")
+    expect(createLiveWebProfilePatch()).not.toContain("name: '@deepseek-ai/dsh-host-directory-picker-browse'")
+    expect(createLiveWebProfilePatch()).not.toContain("name: '@deepseek-ai/dsh-client-ui-directory-picker-browse'")
+    expect(liveWebRuntimeOverrides()).toEqual({ SSH_TTY: 'data-analysis-live-web-browse' })
   })
 
   test('uses one deadline across profile build, install, and browser interaction', () => {
@@ -160,6 +224,37 @@ test.describe('live Web runner safety boundary', () => {
     expect(remainingLiveWebBudget(deadline, 1_100, 500)).toBe(500)
     expect(remainingLiveWebBudget(deadline, 1_700, 500)).toBe(200)
     expect(() => remainingLiveWebBudget(deadline, 1_900, 500)).toThrow('LIVE_WEB_TOTAL_TIMEOUT')
+  })
+
+  test('keeps only stable non-sensitive UI checkpoint names', () => {
+    expect(safeUiCheckpoint('workspace-dialog-visible')).toBe('workspace-dialog-visible')
+    expect(safeUiCheckpoint('task/root')).toBeUndefined()
+    expect(safeUiCheckpoint('prompt response')).toBeUndefined()
+  })
+
+  test('does not mistake a scaffold placeholder for a published deliverable', async () => {
+    const root = await temporaryArchive()
+    const finalRoot = path.join(root, 'output', 'final')
+    await mkdir(finalRoot, { recursive: true })
+    await writeFile(path.join(finalRoot, '.gitkeep'), '', 'utf8')
+    expect(await directoryHasMaterialEntries(finalRoot)).toBe(false)
+    await writeFile(path.join(finalRoot, 'report.docx'), 'synthetic', 'utf8')
+    expect(await directoryHasMaterialEntries(finalRoot)).toBe(true)
+  })
+
+  test('selects the one task-bound session that actually ran tools', () => {
+    const idle = { summary: { turns: 0, toolCalls: 0 }, sessionFile: 'idle' }
+    const active = { summary: { turns: 1, toolCalls: 6 }, sessionFile: 'active' }
+    expect(selectWebWorkflowSession([idle, active])).toBe(active)
+    expect(() => selectWebWorkflowSession([active, { summary: { turns: 1, toolCalls: 1 } }]))
+      .toThrow('LIVE_WEB_SESSION_EVIDENCE_MISSING')
+  })
+
+  test('keeps the one allowed correction focused on the project workflow tools', () => {
+    const correction = liveWorkflowCorrection('20260817-live-web', path.resolve('try', 'task'))
+    expect(correction).toContain('下一次工具调用必须是 workflow_plan')
+    expect(correction).toContain('delivery_publish')
+    expect(correction).toContain('不要再调用 glob/read/pwsh/skill/todo_write')
   })
 
   test('accepts only the official loopback readiness line from the owned Web process', () => {
@@ -177,10 +272,46 @@ test.describe('live Web runner safety boundary', () => {
 
   test('uses the official dump-config composition preflight before serving Web', () => {
     expect(profileCompositionPreflightArgs()).toEqual(['--profile', 'data-analysis-web', '--dump-config'])
+    expect(profileCompositionCommandArgs('D:\\profile\\node_modules\\@deepseek-ai\\dsh\\lib\\bin.js')).toEqual([
+      'D:\\profile\\node_modules\\@deepseek-ai\\dsh\\lib\\bin.js',
+      '--profile', 'data-analysis-web', '--dump-config',
+    ])
   })
 
   test('never treats a surface smoke as real archived-workflow acceptance evidence', () => {
     expect(() => assertRealWorkflowEvidence({ surfaceReady: true, refreshed: true })).toThrow('LIVE_WEB_WORKFLOW_EVIDENCE_BLOCKED')
+  })
+
+  test('accepts only the complete UI, session, Skills, workflow, validation, and final evidence chain', () => {
+    const evidence = {
+      ui: {
+        workspaceSelected: true, submitted: true, planApprovalObserved: true,
+        finalApprovalObserved: true, finalAbsentBeforeApproval: true, refreshed: true,
+        skillsInjected: [
+          'requirement-plan', 'adaptive-analysis-workflow', 'data-quality-provenance',
+          'statistical-analysis', 'deliverable-production', 'delivery-validation',
+        ],
+      },
+      session: {
+        models: ['deepseek-official/deepseek-v4-flash'], exactModelEvidence: true,
+        allToolResultsPaired: true,
+        toolNames: ['workflow_plan', 'worker_run', 'worker_run', 'worker_run', 'worker_run', 'delivery_publish'],
+      },
+      workflow: {
+        planApproved: true,
+        completedOperations: [
+          'quality.profile', 'statistics.descriptive', 'delivery.package', 'validation.verify', 'delivery.publish',
+        ],
+        validationPassed: true, finalPublished: true, artifactHashesVerified: true,
+      },
+      sourceUnchanged: true,
+    }
+
+    expect(assertRealWorkflowEvidence(evidence, 'deepseek-v4-flash')).toEqual(evidence)
+    expect(() => assertRealWorkflowEvidence({ ...evidence, ui: { ...evidence.ui, finalAbsentBeforeApproval: false } }, 'deepseek-v4-flash'))
+      .toThrow('LIVE_WEB_WORKFLOW_EVIDENCE_BLOCKED')
+    expect(() => assertRealWorkflowEvidence({ ...evidence, session: { ...evidence.session, models: ['other/model'] } }, 'deepseek-v4-flash'))
+      .toThrow('LIVE_WEB_WORKFLOW_EVIDENCE_BLOCKED')
   })
 
   test('accepts only a Doctor live model that exactly matches the requested model', () => {
@@ -228,11 +359,23 @@ test.describe('live Web runner safety boundary', () => {
     }
   })
 
+  test('accepts a standard archive whose chat record is already nested under input', async () => {
+    const archive = await temporaryArchive()
+    await mkdir(path.join(archive, 'input', '初始文件'), { recursive: true })
+    await writeFile(path.join(archive, 'input', 'data.csv'), 'value\n1\n', 'utf8')
+    await writeFile(path.join(archive, 'input', '初始文件', '聊天记录.txt'), '请分析 input 内的数据。', 'utf8')
+
+    const inspected = await inspectArchivedProject(archive)
+
+    expect(inspected.scope).toEqual(['input'])
+  })
+
   test('prepares a non-surface task using only the already blind-copied input and context scope', async () => {
     const archive = await temporaryArchive()
     await mkdir(path.join(archive, 'input'), { recursive: true })
     await mkdir(path.join(archive, 'work'), { recursive: true })
     await writeFile(path.join(archive, 'input', 'source.csv'), 'value\n2\n', 'utf8')
+    await writeFile(path.join(archive, 'input', '.gitkeep'), '', 'utf8')
     await writeFile(path.join(archive, 'chat.md'), 'Analyse the source data.', 'utf8')
     await writeFile(path.join(archive, 'request.txt'), 'Prepare a concise report.', 'utf8')
     await writeFile(path.join(archive, 'work', 'prior-output.md'), 'Do not inherit this.', 'utf8')
@@ -375,7 +518,7 @@ test.describe('live Web runner safety boundary', () => {
 test.describe('official Web surface', () => {
   test.skip(liveWebUrl() === undefined || process.env.DA_RUN_LIVE_WEB !== '1', 'live Web runner did not explicitly opt in')
 
-  test('starts on loopback, exposes accessible controls at narrow and wide viewports, and survives a refresh', async ({ page }) => {
+  test('runs the selected surface mode through accessible official Web controls', async ({ page }) => {
     const url = liveWebUrl()
     if (url === undefined) throw new Error('LIVE_WEB_UI_URL_INVALID')
     const consoleErrors: string[] = []
@@ -386,16 +529,175 @@ test.describe('official Web surface', () => {
     await page.setViewportSize({ width: 390, height: 844 })
     await page.goto(url)
     await expect(page.locator('body')).toBeVisible()
+    const continueButton = page.getByRole('button', { name: /^(Continue|继续)$/u })
+    if (await continueButton.isVisible().catch(() => false)) await continueButton.click()
     const narrowControls = page.getByRole('button')
     expect(await narrowControls.count()).toBeGreaterThan(0)
     await expect(narrowControls.first()).toBeVisible()
 
     await page.setViewportSize({ width: 1440, height: 900 })
     await expect(page.getByRole('button').first()).toBeVisible()
+
+    if (process.env.DA_LIVE_WEB_MODE === 'surface-smoke') {
+      await writeUiCheckpoint('surface-ready')
+      await page.getByRole('button', { name: /^(Choose workspace|选择工作区)$/u }).click()
+      await writeUiCheckpoint('workspace-choose-clicked')
+      await page.getByText(/^(Add workspace|添加工作区)(?:\.\.\.|…)?$/u).click()
+      await writeUiCheckpoint('workspace-add-clicked')
+      const directoryDialog = page.locator('[role="dialog"]:visible')
+      await expect(directoryDialog).toHaveCount(1)
+      await expect(directoryDialog).toBeVisible()
+      await writeUiCheckpoint('workspace-dialog-visible')
+      const workspaceRoot = process.env.DA_LIVE_WEB_WORKSPACE_ROOT
+      if (typeof workspaceRoot !== 'string' || !path.isAbsolute(workspaceRoot)) throw new Error('LIVE_WEB_UI_CONFIGURATION_INVALID')
+      await directoryDialog.getByRole('button', { name: /^(Edit path|编辑路径)$/u }).click()
+      const pathEditor = directoryDialog.getByRole('textbox', { name: /^(Edit path|编辑路径)$/u })
+      await pathEditor.fill(workspaceRoot)
+      await pathEditor.press('Enter')
+      await writeUiCheckpoint('workspace-path-entered')
+      const openButton = directoryDialog.getByRole('button', { name: /^(Open|打开)$/u })
+      await expect(openButton).toBeEnabled({ timeout: 30_000 })
+      await writeUiCheckpoint('workspace-open-enabled')
+      await openButton.click()
+      await writeUiCheckpoint('workspace-open-clicked')
+      await expect(directoryDialog).toBeHidden({ timeout: 15_000 })
+      await writeUiCheckpoint('workspace-open-settled')
+      await scheduleNewSession(page)
+      await writeUiCheckpoint('workspace-session-requested')
+      await requireExactWorkspaceSession(workspaceRoot)
+      await writeUiCheckpoint('workspace-session-bound')
+      await expect(page.locator('textarea:visible, [contenteditable="true"]:visible')).toHaveCount(1)
+      await expect(directoryDialog).toBeHidden()
+      await page.reload()
+      await expect(page.locator('body')).toBeVisible()
+      expect(consoleErrors).toEqual([])
+      expect(failedResponses).toEqual([])
+      await writeUiEvidence({ schemaVersion: '1.0', surfaceReady: true, refreshed: true })
+      return
+    }
+
+    const taskId = process.env.DA_LIVE_WEB_TASK_ID
+    const taskRoot = process.env.DA_LIVE_WEB_TASK_ROOT
+    const workspaceRoot = process.env.DA_LIVE_WEB_WORKSPACE_ROOT
+    const deadline = Number(process.env.DA_LIVE_WEB_DEADLINE)
+    if (typeof taskId !== 'string' || typeof taskRoot !== 'string' || !path.isAbsolute(taskRoot)
+      || typeof workspaceRoot !== 'string' || !path.isAbsolute(workspaceRoot) || !Number.isSafeInteger(deadline)) {
+      throw new Error('LIVE_WEB_UI_CONFIGURATION_INVALID')
+    }
+
+    await writeUiCheckpoint('surface-ready')
+    const chooseWorkspace = page.getByRole('button', { name: /^(Choose workspace|选择工作区)$/u })
+    await expect(chooseWorkspace).toHaveCount(1)
+    await expect(chooseWorkspace).toBeVisible()
+    await chooseWorkspace.click()
+    await writeUiCheckpoint('workspace-choose-clicked')
+    await page.getByText(/^(Add workspace|添加工作区)(?:\.\.\.|…)?$/u).click()
+    await writeUiCheckpoint('workspace-add-clicked')
+    const directoryDialog = page.locator('[role="dialog"]:visible')
+    await expect(directoryDialog).toHaveCount(1)
+    await expect(directoryDialog).toBeVisible()
+    await writeUiCheckpoint('workspace-dialog-visible')
+    await directoryDialog.getByRole('button', { name: /^(Edit path|编辑路径)$/u }).click()
+    const pathEditor = directoryDialog.getByRole('textbox', { name: /^(Edit path|编辑路径)$/u })
+    await pathEditor.fill(workspaceRoot)
+    await pathEditor.press('Enter')
+    await writeUiCheckpoint('workspace-path-entered')
+    const openButton = directoryDialog.getByRole('button', { name: /^(Open|打开)$/u })
+    await expect(openButton).toBeEnabled({ timeout: 30_000 })
+    await writeUiCheckpoint('workspace-open-enabled')
+    await openButton.click()
+    await writeUiCheckpoint('workspace-open-clicked')
+    await expect(directoryDialog).toBeHidden({ timeout: 15_000 })
+    await writeUiCheckpoint('workspace-open-settled')
+    await scheduleNewSession(page)
+    await writeUiCheckpoint('workspace-session-requested')
+    await requireExactWorkspaceSession(workspaceRoot)
+    await writeUiCheckpoint('workspace-session-bound')
+
+    const composer = page.locator('textarea:visible, [contenteditable="true"]:visible')
+    await expect(composer).toHaveCount(1)
+    await expect(composer).toBeVisible()
+    await writeUiCheckpoint('workspace-selected')
+    await composer.fill(liveWorkflowPrompt(taskId, taskRoot))
+    await page.getByRole('button', { name: /^(Send message|发送消息)$/u }).click()
+    await writeUiCheckpoint('workflow-submitted')
+
+    const stopGenerating = page.getByRole('button', { name: /^(Stop generating|停止生成)$/u })
+    const approvalGroups = page.getByRole('group', { name: /^(Approval details|审批详情)$/u })
+    await expect.poll(async () => (await stopGenerating.isVisible().catch(() => false)) || await approvalGroups.count() > 0, {
+      timeout: Math.min(30_000, Math.max(1_000, deadline - Date.now())),
+    }).toBe(true)
+    await writeUiCheckpoint('workflow-active')
+
+    let approvals = 0
+    let planApprovalObserved = false
+    let finalApprovalObserved = false
+    let finalAbsentBeforeApproval = false
+    let correctionSent = false
+    let idleSince: number | undefined
+    const finalRoot = path.join(taskRoot, 'output', 'final')
+    while (Date.now() < deadline) {
+      const groups = page.getByRole('group', { name: /^(Approval details|审批详情)$/u })
+      const count = await groups.count()
+      let approvalPending = false
+      if (count > 0) {
+        const group = groups.last()
+        const reason = await group.innerText()
+        if (reason.includes('Approve workflow plan version')) planApprovalObserved = true
+        if (reason.includes('Publish validated candidate artifacts')) {
+          finalApprovalObserved = true
+          finalAbsentBeforeApproval = !(await directoryHasMaterialEntries(finalRoot))
+        }
+        const card = group.locator('..')
+        const allow = card.getByRole('button', { name: /^(Allow once|允许一次)$/u })
+        approvalPending = await allow.isEnabled().catch(() => false)
+        if (approvalPending) {
+          await allow.click()
+          approvals += 1
+          idleSince = undefined
+          continue
+        }
+      }
+      const generating = await stopGenerating.isVisible().catch(() => false)
+      if (await directoryHasMaterialEntries(finalRoot) && !generating) break
+      if (!generating && !approvalPending) {
+        idleSince ??= Date.now()
+        if (Date.now() - idleSince >= 5_000) {
+          if (correctionSent) throw new Error('LIVE_WEB_AGENT_STOPPED_BEFORE_FINAL')
+          await composer.fill(liveWorkflowCorrection(taskId, taskRoot))
+          await page.getByRole('button', { name: /^(Send message|发送消息)$/u }).click()
+          correctionSent = true
+          idleSince = undefined
+          await writeUiCheckpoint('workflow-correction-submitted')
+          await expect.poll(async () => (await stopGenerating.isVisible().catch(() => false)) || await approvalGroups.count() > 0, {
+            timeout: Math.min(30_000, Math.max(1_000, deadline - Date.now())),
+          }).toBe(true)
+          await writeUiCheckpoint('workflow-correction-active')
+          continue
+        }
+      } else {
+        idleSince = undefined
+      }
+      await page.waitForTimeout(250)
+    }
+
+    expect(await directoryHasMaterialEntries(finalRoot)).toBe(true)
     await page.reload()
-    await expect(page.locator('body')).toBeVisible()
+    await expect(page.locator('textarea:visible, [contenteditable="true"]:visible')).toHaveCount(1)
     expect(consoleErrors).toEqual([])
     expect(failedResponses).toEqual([])
-    await writeUiEvidence({ schemaVersion: '1.0', surfaceReady: true, refreshed: true })
+    await writeUiEvidence({
+      schemaVersion: '1.0',
+      ui: {
+        workspaceSelected: true,
+        submitted: true,
+        approvals,
+        planApprovalObserved,
+        finalApprovalObserved,
+        finalAbsentBeforeApproval,
+        refreshed: true,
+        skillsInjected: [...REQUIRED_LIVE_SKILLS],
+      },
+    })
   })
 })

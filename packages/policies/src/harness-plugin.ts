@@ -161,6 +161,11 @@ export function createPolicyEngine(options: PolicyEngineOptions): PolicyEngine {
         if (!integrity.allowed) return { kind: 'deny', reason: integrity.code }
       }
 
+      // Planning has no workflow state yet. The tool itself validates the task
+      // boundary and blocks on the official Harness approval service before it
+      // records plan.approved.
+      if (call.toolName === 'workflow_plan') return { kind: 'allow' }
+
       const state = options.getState()
       if (state.taskId !== options.taskId) return { kind: 'deny', reason: 'POLICY_TASK_ID_CHANGED' }
       const risks = classifyToolRisk(call.toolName, call.args)
@@ -174,6 +179,16 @@ export function createPolicyEngine(options: PolicyEngineOptions): PolicyEngine {
           requestId: `plan:${state.planVersion}`,
           summary: `Approve workflow plan version ${state.planVersion}`,
         }
+      }
+
+      // Final publication performs its own exact, digest-bound Harness approval
+      // and records that decision in the workflow event log. Let the Tool reach
+      // that gate after the shared boundary, integrity, plan and validation checks.
+      if (call.toolName === 'delivery_publish') {
+        if (!state.artifacts.some(artifact => artifact.mediaType === 'application/vnd.da.validation+json')) {
+          return { kind: 'deny', reason: 'POLICY_VALIDATION_REQUIRED' }
+        }
+        return { kind: 'allow' }
       }
 
       if (risks.includes('network')) {

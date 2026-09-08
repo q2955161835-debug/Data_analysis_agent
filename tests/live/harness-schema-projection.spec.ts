@@ -23,7 +23,7 @@ describe('DeepSeek Harness schema boundary', () => {
       getState: async () => ({ taskId: 'task-1', planVersion: 1, stages: {}, approvals: {}, artifacts: [] }),
     })
 
-    expect(definitions.map(definition => definition.name)).toEqual(['worker_run', 'scraping_run', 'delivery_publish'])
+    expect(definitions.map(definition => definition.name)).toEqual(['workflow_plan', 'worker_run', 'scraping_run', 'delivery_publish'])
     for (const definition of definitions) {
       assertObjectJsonSchema(definition.parameters)
       assertSupportedJsonSchema((definition.output as { schema: unknown }).schema)

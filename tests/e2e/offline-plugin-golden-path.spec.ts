@@ -112,6 +112,7 @@ describe('offline DSH plugin golden path', () => {
   test('installs the plugin, creates an openable task, replans the representative route, and publishes only after exact approval', async () => {
     expect(DATA_ANALYSIS_SYSTEM_PROMPT).toContain('Agent 负责需求理解、方法选择、阶段切换和综合审校')
     expect(DATA_ANALYSIS_SYSTEM_PROMPT).toContain('Tools/Worker 只辅助高风险边界、可复算计算与文件交付')
+    expect(DATA_ANALYSIS_SYSTEM_PROMPT).toContain('必须先调用 workflow_plan 并等待批准')
 
     const fetchSpy = vi.fn(() => { throw new Error('offline golden path must not call fetch') })
     vi.stubGlobal('fetch', fetchSpy)
@@ -131,7 +132,7 @@ describe('offline DSH plugin golden path', () => {
     context.dataAnalysis.pythonCommand = path.resolve('.venv', 'Scripts', 'python.exe')
     const dispose = await apply(context, context.dataAnalysis)
     expect(context.systemPrompt.sections.map(section => section.name)).toContain('data-analysis:workflow')
-    expect(context.tools.catalog.map(tool => tool.name)).toEqual(['worker_run', 'scraping_run', 'delivery_publish'])
+    expect(context.tools.catalog.map(tool => tool.name)).toEqual(['workflow_plan', 'worker_run', 'scraping_run', 'delivery_publish'])
     expect(context.handlers.get('tools/pre-execute')).toHaveLength(1)
     expect(context.handlers.get('session/event')).toHaveLength(1)
 

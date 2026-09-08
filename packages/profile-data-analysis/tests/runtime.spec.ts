@@ -1,4 +1,5 @@
 import path from 'node:path'
+import { readFile } from 'node:fs/promises'
 
 import { describe, expect, test, vi } from 'vitest'
 
@@ -7,12 +8,22 @@ import { createFakeProfileContext } from './offline-fixture.js'
 
 
 describe('Data Analysis Profile runtime assembly', () => {
+  test('registers the built-in core Skills directory with the official Harness registry', async () => {
+    const patch = await readFile(new URL('../cordis.patch.yml', import.meta.url), 'utf8')
+
+    expect(patch).toContain('data-analysis-core-skills')
+    expect(patch).toContain("providerName: 'data-analysis-core'")
+    expect(patch).toContain('includeDefaultRoots: false')
+    expect(patch).toContain("process.env.DA_PROJECT_ROOT")
+    expect(patch).toContain("'skills', 'core'")
+  })
+
   test('mounts real guards, policy, tools, workflow state, and runtime observers', async () => {
     const context = createFakeProfileContext()
     const dispose = await apply(context, context.dataAnalysis)
 
     expect(context.tools.catalog.map(tool => tool.name)).toEqual([
-      'worker_run', 'scraping_run', 'delivery_publish',
+      'workflow_plan', 'worker_run', 'scraping_run', 'delivery_publish',
     ])
     expect(context.tools.guards).toHaveLength(1)
     expect(context.handlers.get('tools/pre-execute')).toHaveLength(1)

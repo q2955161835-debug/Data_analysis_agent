@@ -5,7 +5,7 @@ import { installDataAnalysisTools, type WorkerExecutor } from '../src/index.js'
 
 
 describe('Data Analysis Harness tool registration', () => {
-  test('registers exactly three typed tools and disposes them in reverse order', () => {
+  test('registers the planning and three execution tools and disposes them in reverse order', () => {
     const catalog: Array<Record<string, unknown>> = []
     const context = {
       harnessVersion: '0.1.0-rc.6',
@@ -29,7 +29,7 @@ describe('Data Analysis Harness tool registration', () => {
       getState: async () => ({ taskId: 'task-1', planVersion: 1, stages: {}, approvals: {}, artifacts: [] }),
     })
 
-    expect(catalog.map(tool => tool.name)).toEqual(['worker_run', 'scraping_run', 'delivery_publish'])
+    expect(catalog.map(tool => tool.name)).toEqual(['workflow_plan', 'worker_run', 'scraping_run', 'delivery_publish'])
     expect(catalog.every(tool => typeof tool.execute === 'function')).toBe(true)
     dispose()
     expect(catalog).toEqual([])

@@ -1,11 +1,11 @@
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 
 import { afterEach, beforeEach, describe, expect, test } from 'vitest'
 
-import type { ArtifactRef } from '@data-analysis-agent/contracts'
-import type { WorkflowState } from '@data-analysis-agent/workflow-core'
+import type { ArtifactRef, WorkflowEvent, WorkflowPlan } from '@data-analysis-agent/contracts'
+import { EventStore, project, type WorkflowState } from '@data-analysis-agent/workflow-core'
 import {
   createDeliveryApprovalRequest,
   createDeliveryTool,
@@ -69,6 +69,7 @@ async function writeCandidate(validationStatus: 'pass' | 'fail' = 'pass'): Promi
 
 beforeEach(async () => {
   await rm(taskRoot, { recursive: true, force: true })
+  await mkdir(path.join(taskRoot, 'work'), { recursive: true })
   currentState = state()
   await writeCandidate()
 })
@@ -85,6 +86,49 @@ function tool() {
 
 
 describe('delivery_publish tool', () => {
+  test('uses official approval and records the complete final-publication lifecycle', async () => {
+    const plan: WorkflowPlan = {
+      schemaVersion: '1.0', taskId: 'task-1', planVersion: 1,
+      stages: [{
+        id: 'stage-delivery', capability: 'delivery', operation: 'delivery.publish',
+        dependsOn: [], skills: ['delivery-validation'], inputs: [], outputs: [], risks: ['write'], acceptance: [],
+      }],
+    }
+    const store = new EventStore(taskRoot)
+    const append = (type: WorkflowEvent['type'], payload: Record<string, unknown>, stageId?: string, runId = 'plan-v1') => store.append({
+      schemaVersion: '1.0', eventId: randomUUID(), taskId: 'task-1', runId,
+      ...(stageId === undefined ? {} : { stageId }), type, occurredAt: '2026-08-16T01:00:00.000Z', payload,
+    })
+    await append('plan.proposed', { plan })
+    await append('plan.approved', { requestId: 'plan:1', actor: 'user' })
+    await append('artifact.published', { artifact: currentState.artifacts[0]! })
+    const getState = async () => {
+      const events = []
+      for await (const event of store.read('task-1')) events.push(event)
+      return project(events)
+    }
+    const approvalRequests: Array<{ id: string; summary: string }> = []
+    const liveTool = createDeliveryTool({
+      taskRootFor: () => taskRoot,
+      getState,
+      appendWorkflowEvent: event => store.append(event),
+      requestApproval: async request => { approvalRequests.push(request); return 'approved' },
+      now: () => '2026-08-16T02:00:00.000Z',
+    })
+
+    const result = await liveTool.execute(requestValue, new AbortController().signal) as { published: unknown[] }
+
+    expect(result.published).toHaveLength(3)
+    expect(approvalRequests).toHaveLength(1)
+    const events = []
+    for await (const event of store.read('task-1')) events.push(event)
+    expect(events.map(event => event.type)).toEqual([
+      'plan.proposed', 'plan.approved', 'artifact.published',
+      'stage.started', 'tool.requested', 'delivery.approved',
+      'artifact.published', 'artifact.published', 'artifact.published', 'stage.completed',
+    ])
+  })
+
   test('requires an exact delivery approval after a passing validation', async () => {
     await expect(tool().execute(requestValue, new AbortController().signal))
       .rejects.toMatchObject({ code: 'DELIVERY_APPROVAL_REQUIRED' })

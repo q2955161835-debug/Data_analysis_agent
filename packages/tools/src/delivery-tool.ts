@@ -17,6 +17,7 @@ import {
   assertRelativeArtifactPath,
   type ArtifactRecord,
   type ArtifactRef,
+  type WorkflowEvent,
 } from '@data-analysis-agent/contracts'
 import type { ProjectToolDefinition } from '@data-analysis-agent/harness-adapter'
 import {
@@ -50,6 +51,8 @@ export interface DeliveryPublishRequest {
 export interface DeliveryToolOptions {
   taskRootFor(taskId: string): string
   getState(taskId: string): Promise<WorkflowState>
+  appendWorkflowEvent?(event: WorkflowEvent): Promise<void>
+  requestApproval?(request: { id: string; summary: string }): Promise<'approved' | 'denied' | 'cancelled'>
   now?(): string
 }
 
@@ -291,7 +294,36 @@ function finalRecord(
 }
 
 
+function lifecycleEvent(
+  request: DeliveryPublishRequest,
+  type: Extract<WorkflowEvent['type'],
+    | 'stage.started'
+    | 'tool.requested'
+    | 'tool.denied'
+    | 'delivery.approved'
+    | 'artifact.published'
+    | 'stage.completed'
+    | 'stage.failed'>,
+  payload: Record<string, unknown>,
+  now: () => string,
+): WorkflowEvent {
+  return {
+    schemaVersion: '1.0',
+    eventId: randomUUID(),
+    taskId: request.taskId,
+    runId: request.runId,
+    stageId: request.stageId,
+    type,
+    occurredAt: now(),
+    payload,
+  }
+}
+
+
 export function createDeliveryTool(options: DeliveryToolOptions): ProjectToolDefinition {
+  const appendWorkflowEvent = options.appendWorkflowEvent
+  const requestApproval = options.requestApproval
+  const now = options.now ?? (() => new Date().toISOString())
   return {
     name: 'delivery_publish',
     description: 'Atomically publish a validated and exactly approved candidate delivery version.',
@@ -408,9 +440,30 @@ export function createDeliveryTool(options: DeliveryToolOptions): ProjectToolDef
         }
       }
 
-      const authorization = authorizeTool(createDeliveryApprovalRequest(request), state)
-      if (authorization === 'ask') fail('DELIVERY_APPROVAL_REQUIRED', 'Exact delivery approval is required')
-      if (authorization === 'deny') fail('DELIVERY_APPROVAL_MISMATCH', 'Recorded delivery approval does not match')
+      const approval = createDeliveryApprovalRequest(request)
+      const usesOfficialApproval = appendWorkflowEvent !== undefined && requestApproval !== undefined
+      if (usesOfficialApproval) {
+        await appendWorkflowEvent(lifecycleEvent(request, 'stage.started', {}, now))
+        await appendWorkflowEvent(lifecycleEvent(request, 'tool.requested', { requestId: approval.id }, now))
+        const decision = await requestApproval({ id: approval.id, summary: approval.summary })
+        if (decision !== 'approved') {
+          await appendWorkflowEvent(lifecycleEvent(request, 'tool.denied', {
+            requestId: approval.id,
+            actor: 'harness-user',
+            requestDigest: approval.requestDigest,
+          }, now))
+          fail('DELIVERY_APPROVAL_DENIED', 'The official Harness delivery approval was not granted')
+        }
+        await appendWorkflowEvent(lifecycleEvent(request, 'delivery.approved', {
+          requestId: approval.id,
+          actor: 'harness-user',
+          requestDigest: approval.requestDigest,
+        }, now))
+      } else {
+        const authorization = authorizeTool(approval, state)
+        if (authorization === 'ask') fail('DELIVERY_APPROVAL_REQUIRED', 'Exact delivery approval is required')
+        if (authorization === 'deny') fail('DELIVERY_APPROVAL_MISMATCH', 'Recorded delivery approval does not match')
+      }
       if (signal.aborted) fail('DELIVERY_CANCELLED', 'Delivery was cancelled')
 
       const finalRoot = path.join(request.taskRoot, 'output', 'final')
@@ -429,7 +482,7 @@ export function createDeliveryTool(options: DeliveryToolOptions): ProjectToolDef
       const workflowRoot = path.join(request.taskRoot, 'work', 'workflow')
       const workflowIndex = path.join(workflowRoot, 'artifact-index.jsonl')
       const workflowIndexTemp = path.join(workflowRoot, `.artifact-index.${randomUUID()}.tmp`)
-      const createdAt = options.now?.() ?? new Date().toISOString()
+      const createdAt = now()
       const published: ArtifactRecord[] = []
       let finalPublished = false
       let indexPublished = false
@@ -475,6 +528,12 @@ export function createDeliveryTool(options: DeliveryToolOptions): ProjectToolDef
         finalPublished = true
         await rename(workflowIndexTemp, workflowIndex)
         indexPublished = true
+        if (appendWorkflowEvent !== undefined) {
+          for (const artifact of published) {
+            await appendWorkflowEvent(lifecycleEvent(request, 'artifact.published', { artifact }, now))
+          }
+          await appendWorkflowEvent(lifecycleEvent(request, 'stage.completed', {}, now))
+        }
       } catch (error) {
         await rm(stagingRoot, { recursive: true, force: true })
         await rm(workflowIndexTemp, { force: true })
@@ -485,6 +544,19 @@ export function createDeliveryTool(options: DeliveryToolOptions): ProjectToolDef
             const restore = path.join(workflowRoot, `.artifact-index.${randomUUID()}.restore`)
             await writeFile(restore, previousIndex, { flag: 'wx' })
             await rename(restore, workflowIndex)
+          }
+        }
+        if (usesOfficialApproval) {
+          try {
+            await appendWorkflowEvent(lifecycleEvent(request, 'stage.failed', {
+              error: {
+                code: 'DELIVERY_PUBLICATION_FAILED',
+                message: 'Validated delivery publication failed before completion',
+                retryable: true,
+              },
+            }, now))
+          } catch {
+            // Preserve the original publication failure when recovery evidence cannot be appended.
           }
         }
         throw error

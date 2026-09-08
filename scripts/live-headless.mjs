@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
-import { cp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { cp, mkdir, readFile, readdir, rm, rmdir, writeFile } from 'node:fs/promises'
 import { existsSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import path from 'node:path'
@@ -422,7 +422,7 @@ async function installProfile(dshHome, artifacts, runRoot, deadline) {
   }
 }
 
-async function sessionPaths(sessionsRoot) {
+export async function snapshotSessionPaths(sessionsRoot) {
   if (!existsSync(sessionsRoot)) return new Set()
   const paths = new Set()
   const visit = async root => {
@@ -477,7 +477,7 @@ function summarizeSession(events, sessionFile) {
   const eventTypes = new Set(); let workerCalls = 0; let toolCalls = 0; let toolResults = 0; let approvalsAsked = 0; let approvalsDecided = 0; let assistantMessages = 0; let turns = 0; let requestHeaders = 0
   const usage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0 }
   const models = new Set()
-  const workerCallIds = []; const toolResultCallIds = []; const askedById = new Map(); const decidedById = new Map()
+  const workerCallIds = []; const toolCallIds = []; const toolNames = []; const toolResultCallIds = []; const askedById = new Map(); const decidedById = new Map()
   let assistantModelMessages = 0; let requestRoutesExact = true; let duplicateCorrelation = false
   for (const event of events) {
     if (typeof event?.type !== 'string') continue
@@ -485,6 +485,8 @@ function summarizeSession(events, sessionFile) {
     if (event.type === 'turn/start') turns += 1
     if (event.type === 'tool/call') {
       toolCalls += 1
+      if (typeof data?.callId === 'string') toolCallIds.push(data.callId)
+      if (typeof data?.name === 'string') toolNames.push(data.name)
       if (data?.name === 'worker_run') {
         workerCalls += 1
         if (typeof data.callId === 'string') workerCallIds.push(data.callId)
@@ -526,6 +528,7 @@ function summarizeSession(events, sessionFile) {
     }
   }
   const workerIds = new Set(workerCallIds); const resultIds = new Set(toolResultCallIds)
+  const callIds = new Set(toolCallIds)
   const askedIds = new Set(askedById.keys()); const decidedIds = new Set(decidedById.keys())
   const askedCallIds = new Set([...askedById.values()].map(asked => asked.callId).filter(callId => typeof callId === 'string'))
   const sameSet = (left, right) => left.size === right.size && [...left].every(value => right.has(value))
@@ -544,7 +547,10 @@ function summarizeSession(events, sessionFile) {
   const sessionId = artifactName === 'session.jsonl' || artifactName === 'session.jsonl.zstd'
     ? path.basename(path.dirname(sessionFile))
     : artifactName.replace(/\.jsonl(?:\.zstd)?$/u, '')
-  return { sessionId, eventTypes: [...eventTypes].sort(), workerCalls, toolCalls, toolResults, approvalsAsked, approvalsDecided, assistantMessages, turns, requestHeaders, exactCallEvidence, exactModelEvidence, models: [...models].sort(), tokenUsage: usage }
+  const allToolResultsPaired = toolCallIds.length === toolCalls && callIds.size === toolCalls
+    && toolResultCallIds.length === toolResults && resultIds.size === toolResults
+    && toolCalls === toolResults && sameSet(callIds, resultIds)
+  return { sessionId, eventTypes: [...eventTypes].sort(), workerCalls, toolCalls, toolNames: toolNames.sort(), toolResults, approvalsAsked, approvalsDecided, assistantMessages, turns, requestHeaders, exactCallEvidence, allToolResultsPaired, exactModelEvidence, models: [...models].sort(), tokenUsage: usage }
 }
 
 function sessionIdFromArtifact(sessionFile) {
@@ -580,12 +586,12 @@ async function sessionArtifact(sessionFile, sessionsRoot) {
   return artifact
 }
 
-export async function readNewSession(before, sessionsRoot, expectedTaskRoot, startedAt, endedAt = Date.now()) {
+export async function readOwnedSessions(before, sessionsRoot, expectedTaskRoot, startedAt, endedAt = Date.now()) {
   if (!(before instanceof Set) || typeof expectedTaskRoot !== 'string' || !path.isAbsolute(expectedTaskRoot)
     || !Number.isSafeInteger(startedAt) || !Number.isSafeInteger(endedAt) || endedAt < startedAt) {
     fail('LIVE_HEADLESS_SESSION_EVIDENCE_MISSING')
   }
-  const after = await sessionPaths(sessionsRoot)
+  const after = await snapshotSessionPaths(sessionsRoot)
   const created = [...after].filter(filename => !before.has(filename))
   const candidates = []
   for (const sessionFile of created) {
@@ -597,12 +603,66 @@ export async function readNewSession(before, sessionsRoot, expectedTaskRoot, sta
       }
     } catch {}
   }
-  if (candidates.length !== 1) fail('LIVE_HEADLESS_SESSION_EVIDENCE_MISSING')
   const { decodeStorageRecord } = await import('@deepseek-ai/dsh-session')
-  const [{ artifact, sessionFile }] = candidates
-  const lines = artifact.content.split('\n').filter(Boolean); const events = []
-  try { for (const line of lines) events.push(...decodeStorageRecord(JSON.parse(line))) } catch { fail('LIVE_HEADLESS_SESSION_DECODE_FAILED') }
-  return { summary: summarizeSession(events, sessionFile), sessionFile }
+  const decoded = []
+  for (const { artifact, sessionFile } of candidates) {
+    const lines = artifact.content.split('\n').filter(Boolean); const events = []
+    try { for (const line of lines) events.push(...decodeStorageRecord(JSON.parse(line))) } catch { fail('LIVE_HEADLESS_SESSION_DECODE_FAILED') }
+    decoded.push({ summary: summarizeSession(events, sessionFile), sessionFile })
+  }
+  return decoded
+}
+
+export async function classifyNewSessionOwnership(before, sessionsRoot, expectedTaskRoot, expectedWorkspaceRoot, startedAt, endedAt = Date.now()) {
+  if (!(before instanceof Set) || typeof expectedTaskRoot !== 'string' || !path.isAbsolute(expectedTaskRoot)
+    || typeof expectedWorkspaceRoot !== 'string' || !path.isAbsolute(expectedWorkspaceRoot)
+    || !Number.isSafeInteger(startedAt) || !Number.isSafeInteger(endedAt) || endedAt < startedAt) {
+    fail('LIVE_HEADLESS_SESSION_EVIDENCE_MISSING')
+  }
+  const after = await snapshotSessionPaths(sessionsRoot)
+  const created = [...after].filter(filename => !before.has(filename))
+  const counts = { newArtifacts: created.length, decodedInWindow: 0, exactTaskRoot: 0, insideWorkspace: 0, outsideWorkspace: 0 }
+  for (const sessionFile of created) {
+    try {
+      const artifact = await sessionArtifact(sessionFile, sessionsRoot)
+      if (artifact.meta.createdAt < startedAt || artifact.meta.createdAt > endedAt || typeof artifact.meta.cwd !== 'string') continue
+      counts.decodedInWindow += 1
+      if (sameFilesystemPath(artifact.meta.cwd, expectedTaskRoot)) counts.exactTaskRoot += 1
+      else if (contained(path.resolve(expectedWorkspaceRoot), path.resolve(artifact.meta.cwd))) counts.insideWorkspace += 1
+      else counts.outsideWorkspace += 1
+    } catch {}
+  }
+  return counts
+}
+
+export async function readNewSession(before, sessionsRoot, expectedTaskRoot, startedAt, endedAt = Date.now()) {
+  const candidates = await readOwnedSessions(before, sessionsRoot, expectedTaskRoot, startedAt, endedAt)
+  if (candidates.length !== 1) fail('LIVE_HEADLESS_SESSION_EVIDENCE_MISSING')
+  return candidates[0]
+}
+
+export async function cleanupOwnedSessions(before, sessionsRoot, expectedTaskRoot, startedAt, endedAt = Date.now()) {
+  const root = path.resolve(sessionsRoot)
+  const candidates = await readOwnedSessions(before, root, expectedTaskRoot, startedAt, endedAt)
+  for (const { sessionFile } of candidates) {
+    const filename = path.resolve(sessionFile)
+    if (!contained(root, filename) || (!filename.endsWith('.jsonl') && !filename.endsWith('.jsonl.zstd'))) {
+      fail('LIVE_HEADLESS_SESSION_CLEANUP_BLOCKED')
+    }
+    const artifact = await sessionArtifact(filename, root)
+    if (artifact.meta.cwd === undefined || !sameFilesystemPath(artifact.meta.cwd, expectedTaskRoot)
+      || artifact.meta.createdAt < startedAt || artifact.meta.createdAt > endedAt) {
+      fail('LIVE_HEADLESS_SESSION_CLEANUP_BLOCKED')
+    }
+    await rm(filename)
+    let current = path.dirname(filename)
+    while (contained(root, current) && !sameFilesystemPath(current, root)) {
+      if ((await readdir(current)).length !== 0) break
+      await rmdir(current)
+      current = path.dirname(current)
+    }
+  }
+  return { outcome: 'removed', artifacts: candidates.length }
 }
 
 async function workflowEvidence(taskId, taskRoot) {
@@ -765,7 +825,7 @@ async function main() {
   await mkdir(path.dirname(runRoot), { recursive: true }); await mkdir(runRoot, { recursive: false }); let profileDir; let phase = 'tarball-build'
   try {
     const artifacts = await buildTarballs(runRoot, deadline); phase = 'task-prepare'; task = await prepareTask(runRoot)
-    before = await sessionPaths(path.join(dshHome, 'sessions'))
+    before = await snapshotSessionPaths(path.join(dshHome, 'sessions'))
     phase = 'profile-install'; profileDir = await installProfile(dshHome, artifacts, runRoot, deadline)
     phase = 'profile-composition-preflight'
     await runProfileCompositionPreflight(profileDir, dshHome, deadline)
