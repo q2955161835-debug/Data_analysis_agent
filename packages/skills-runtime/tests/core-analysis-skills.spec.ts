@@ -17,6 +17,7 @@ describe('core analysis, delivery, and validation skills', () => {
     for (const operation of [
       'statistics.survey.analyze', 'statistics.descriptive', 'statistics.group_compare',
       'statistics.correlation', 'statistics.regression', 'statistics.factor_diagnostics',
+      'statistics.frequency', 'statistics.contingency', 'statistics.logistic',
     ]) expect(skill).toContain(operation)
     expect(skill).toMatch(/前提|假设检查/u)
     expect(skill).toMatch(/效应量/u)

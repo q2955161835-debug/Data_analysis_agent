@@ -8,6 +8,7 @@ from .capabilities.econometrics.contracts import DidParams, IvParams, PanelParam
 from .capabilities.enterprise.contracts import CohortParams, KpiParams, VarianceParams
 from .capabilities.quality.contracts import QualityCleanParameters, QualityProfileParameters
 from .capabilities.validation.contracts import ValidationParameters
+from .capabilities.statistics.categorical_contracts import ContingencyParams, FrequencyParams, LogisticParams
 from .capabilities.statistics.contracts import (
     CorrelationParams,
     DescriptiveParams,
@@ -87,10 +88,13 @@ def create_default_registry() -> OperationRegistry:
         "text/csv",
     )
     for operation, parameters, handler in [
+        ("statistics.contingency", ContingencyParams, _lazy_handler("da_worker.capabilities.statistics.service", "run_contingency")),
         ("statistics.correlation", CorrelationParams, _lazy_handler("da_worker.capabilities.statistics.service", "run_correlation")),
         ("statistics.descriptive", DescriptiveParams, _lazy_handler("da_worker.capabilities.statistics.service", "run_descriptive")),
         ("statistics.factor_diagnostics", FactorDiagnosticsParams, _lazy_handler("da_worker.capabilities.statistics.service", "run_factor_diagnostics")),
+        ("statistics.frequency", FrequencyParams, _lazy_handler("da_worker.capabilities.statistics.service", "run_frequency")),
         ("statistics.group_compare", GroupCompareParams, _lazy_handler("da_worker.capabilities.statistics.service", "run_group_compare")),
+        ("statistics.logistic", LogisticParams, _lazy_handler("da_worker.capabilities.statistics.service", "run_logistic")),
         ("statistics.regression", RegressionParams, _lazy_handler("da_worker.capabilities.statistics.service", "run_regression")),
     ]:
         registry.register(

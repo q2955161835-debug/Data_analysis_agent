@@ -124,23 +124,14 @@ const OPERATIONS: readonly ProfileOperationDescriptor[] = [
     produces: ['application/vnd.da.quality-report+json'],
     defaultRisks: ['read', 'write'],
   },
-  {
-    capability: 'statistics',
-    operation: 'statistics.correlation',
-    execution: 'worker',
-    requiredSkills: ['statistical-analysis'],
-    accepts: [
-      'application/vnd.ms-excel',
-      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-      'text/csv',
-    ],
-    produces: ['application/vnd.da.statistics+json'],
-    defaultRisks: ['external_code', 'read', 'write'],
-  },
   ...[
+    'statistics.contingency',
+    'statistics.correlation',
     'statistics.descriptive',
     'statistics.factor_diagnostics',
+    'statistics.frequency',
     'statistics.group_compare',
+    'statistics.logistic',
     'statistics.regression',
   ].map(operation => ({
     capability: 'statistics',

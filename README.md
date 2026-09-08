@@ -81,7 +81,7 @@ corepack pnpm task:new -- --workspace 'D:\29551\数据分析工作区' --date 20
 | --- | --- | --- |
 | 采集 | `acquisition.http_table`、`acquisition.crawl` | API/CSV/JSON/HTML、重试、checkpoint、来源快照；动态页面需要可选 browser 依赖 |
 | 质量 | `quality.profile`、`quality.clean` | 保守 schema、质量画像、显式清洗规则和 provenance；不覆盖原始输入 |
-| 统计 | `statistics.survey.analyze`、描述、组间、相关、回归、因子诊断 | 保留 `survey.analyze` legacy 契约，新增前提、效应量和诊断 |
+| 统计 | `statistics.survey.analyze`、描述、分类频数、列联检验、组间、相关、线性/二元 Logistic、因子诊断 | 显式分母、正类及参考组；保留原始结果、效应量、区间与可估性诊断 |
 | 计量 | `econometrics.panel`、`did`、`iv`、`timeseries` | 输出识别假设、估计、诊断、警告与复现参数 |
 | 企业 | `enterprise.kpi`、`cohort`、`variance` | 显式指标口径、分群/漏斗和差异贡献 |
 | 交付 | `delivery.package`、`validation.verify`、`delivery.publish` | 生成 DOCX/XLSX/PDF/PNG 候选；独立验证和精确批准后版本化发布 |

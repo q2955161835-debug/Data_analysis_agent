@@ -20,6 +20,9 @@ from ...security.paths import resolve_in_task
 from ..delivery.docx_report import build_survey_report
 from ..tabular_json import run_tabular_json_operation
 from .common import correlation_analysis, descriptive_analysis, group_compare, regression_analysis
+from .categorical import contingency_analysis, frequency_analysis
+from .categorical_contracts import ContingencyParams, FrequencyParams, LogisticParams
+from .logistic import logistic_analysis
 from .contracts import (
     CorrelationParams,
     DescriptiveParams,
@@ -243,6 +246,18 @@ def run_descriptive(request: WorkerRequest) -> WorkerResponse:
         DescriptiveParams,
         lambda frame, params: descriptive_analysis(frame, params.fields),
     )
+
+
+def run_frequency(request: WorkerRequest) -> WorkerResponse:
+    return _run_json_operation(request, FrequencyParams, frequency_analysis)
+
+
+def run_contingency(request: WorkerRequest) -> WorkerResponse:
+    return _run_json_operation(request, ContingencyParams, contingency_analysis)
+
+
+def run_logistic(request: WorkerRequest) -> WorkerResponse:
+    return _run_json_operation(request, LogisticParams, logistic_analysis)
 
 
 def run_group_compare(request: WorkerRequest) -> WorkerResponse:

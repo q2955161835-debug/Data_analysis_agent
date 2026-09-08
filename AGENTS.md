@@ -35,6 +35,7 @@
 - Skills runtime 入口：`packages/skills-runtime/src/index.ts`
 - Python CLI：`python/da_worker/cli.py`
 - Python 请求分派：`python/da_worker/runner.py`
+- 分类统计：`python/da_worker/capabilities/statistics/` 的 frequency、contingency、logistic；参数与方法边界见核心 `statistical-analysis` Skill。
 - 开发启动：`scripts/dev.ps1`、`scripts/dev.sh`
 - 环境与兼容诊断：`scripts/doctor.mjs`、`scripts/compat-matrix.mjs`
 - 完整 Headless 实测：`scripts/live-headless-workflow.mjs`；受控拒绝与五阶段交付，具体预算及命令见 README。
