@@ -31,6 +31,7 @@ Thumbs.db
 
 # 临时
 try/tmp/
+try/e2e-offline-adaptive-workflow-*/
 try/*.tmp
 try/compat/*
 !try/compat/README.md
