@@ -34,6 +34,16 @@ afterEach(() => {
 
 
 describe('PlanStore', () => {
+  test('restores the previous plan when its event evidence cannot be committed', async () => {
+    const store = new PlanStore(taskRoot())
+    const failEvidence = async () => { throw new Error('injected evidence failure') }
+    await expect(store.append(plan(1), 'initial', failEvidence)).rejects.toMatchObject({ code: 'PLAN_STORE_WRITE_FAILED' })
+    expect(await store.history('20260816-plan-store')).toEqual([])
+    await store.append(plan(1), 'initial')
+    await expect(store.append(plan(2), 'revision', failEvidence)).rejects.toMatchObject({ code: 'PLAN_STORE_WRITE_FAILED' })
+    expect(await store.latest('20260816-plan-store')).toEqual(plan(1))
+    expect(await store.history('20260816-plan-store')).toEqual([plan(1)])
+  })
   test('appends monotonic versions, preserves history, and atomically updates current', async () => {
     const root = taskRoot()
     const store = new PlanStore(root)

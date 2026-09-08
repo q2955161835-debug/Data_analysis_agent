@@ -1,9 +1,11 @@
-import { appendFile, open, readFile, realpath, rm } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import { open, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 
 import { parseWorkflowEvent, type WorkflowEvent } from '@data-analysis-agent/contracts'
 
 import { workflowError } from './errors.js'
+import { project } from './projector.js'
 import { pathIsContained, resolveWorkflowStorage } from './storage-paths.js'
 
 
@@ -92,8 +94,18 @@ export class EventStore {
   }
 
   async append(eventValue: WorkflowEvent): Promise<void> {
-    const event = parseWorkflowEvent(eventValue)
+    await this.appendBatch([eventValue])
+  }
+
+  async appendBatch(eventValues: readonly WorkflowEvent[], options: { validateProjection?: boolean } = {}): Promise<void> {
+    if (eventValues.length === 0) return
+    const events = eventValues.map(value => parseWorkflowEvent(value))
+    const taskId = events[0]!.taskId
+    if (events.some(event => event.taskId !== taskId)) {
+      workflowError('EVENT_TASK_ID_MISMATCH', 'an event batch must belong to one task')
+    }
     const { logPath, lockPath } = await this.#paths()
+    const temporary = `${logPath}.${randomUUID()}.tmp`
     let lockHandle
     try {
       lockHandle = await open(lockPath, 'wx')
@@ -104,12 +116,21 @@ export class EventStore {
       throw error
     }
     try {
-      const existing = await this.#readAll(event.taskId)
-      if (existing.some(item => item.eventId === event.eventId)) {
-        workflowError('EVENT_ID_DUPLICATE', 'event ids are immutable and unique', { eventId: event.eventId })
+      const existing = await this.#readAll(taskId)
+      const ids = new Set(existing.map(event => event.eventId))
+      for (const event of events) {
+        if (ids.has(event.eventId)) {
+          workflowError('EVENT_ID_DUPLICATE', 'event ids are immutable and unique', { eventId: event.eventId })
+        }
+        ids.add(event.eventId)
       }
-      await appendFile(logPath, `${JSON.stringify(event)}\n`, { encoding: 'utf8', flag: 'a' })
+      const combined = [...existing, ...events]
+      if (options.validateProjection) project(combined)
+      // A publication's artifact records and completion become visible together.
+      await writeFile(temporary, combined.map(event => `${JSON.stringify(event)}\n`).join(''), { encoding: 'utf8', flag: 'wx' })
+      await rename(temporary, logPath)
     } finally {
+      await rm(temporary, { force: true })
       await lockHandle.close()
       await rm(lockPath, { force: true })
     }

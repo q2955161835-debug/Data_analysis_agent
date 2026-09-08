@@ -1,6 +1,6 @@
 import type { ArtifactRecord, WorkerResponse, WorkflowEvent } from '@data-analysis-agent/contracts'
 import type { HarnessBridge } from '@data-analysis-agent/harness-adapter'
-import type { WorkflowState } from '@data-analysis-agent/workflow-core'
+import { EventStore, type WorkflowState } from '@data-analysis-agent/workflow-core'
 
 import { createDeliveryTool, type DeliveryPublishRequest } from './delivery-tool.js'
 import { createScrapingTool } from './scraping-tool.js'
@@ -46,6 +46,8 @@ export function installDataAnalysisTools(
     createDeliveryTool({
       ...options,
       requestApproval: request => bridge.requestApproval(request),
+      appendWorkflowEvents: events => new EventStore(options.taskRootFor(events[0]!.taskId))
+        .appendBatch(events, { validateProjection: true }),
     }),
   ]
   const disposers = definitions.map(definition => bridge.registerTool(definition))

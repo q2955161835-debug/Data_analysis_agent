@@ -41,6 +41,10 @@ describe('Data Analysis Profile runtime assembly', () => {
       },
     }
     const policy = context.handlers.get('tools/pre-execute')?.[0]
+    await expect(policy?.({
+      name: 'workflow_plan',
+      arguments: { taskId, taskRoot: execution.arguments.taskRoot, plan: { planVersion: 1 } },
+    }, async () => ({ kind: 'ran' }))).resolves.toEqual({ kind: 'ran' })
     await expect(policy?.(execution, async () => ({ kind: 'ran' }))).resolves.toEqual({
       kind: 'deny', reason: 'POLICY_WORKFLOW_STATE_UNAVAILABLE',
     })

@@ -48,6 +48,32 @@ afterEach(() => {
 
 
 describe('EventStore', () => {
+  test('validates the current plan version under the append lock before accepting approval', async () => {
+    const store = new EventStore(taskRoot())
+    const plan = { schemaVersion: '1.0', taskId: '20260816-events', planVersion: 1, stages: [] }
+    await store.appendBatch([
+      { ...event('evt-1'), payload: { plan } },
+      { ...event('evt-2', 'plan.revised'), payload: { plan: { ...plan, planVersion: 2 } } },
+    ], { validateProjection: true })
+    await expect(store.appendBatch([
+      { ...event('evt-3', 'plan.approved'), payload: { requestId: 'plan:1', planVersion: 1, actor: 'user' } },
+    ], { validateProjection: true })).rejects.toMatchObject({ code: 'WORKFLOW_PLAN_APPROVAL_STALE' })
+    expect(await collect(store)).toHaveLength(2)
+  })
+  test('rejects an entire batch when a later event duplicates existing evidence', async () => {
+    const store = new EventStore(taskRoot())
+    await store.append(event('evt-1'))
+    await expect(store.appendBatch([event('evt-2'), event('evt-1')])).rejects.toMatchObject({ code: 'EVENT_ID_DUPLICATE' })
+    expect((await collect(store)).map(item => item.eventId)).toEqual(['evt-1'])
+  })
+
+  test('publishes all batch records together and rejects mixed task identities', async () => {
+    const store = new EventStore(taskRoot())
+    await store.appendBatch([event('evt-1'), event('evt-2')])
+    await expect(store.appendBatch([event('evt-3'), { ...event('evt-4'), taskId: 'foreign' }]))
+      .rejects.toMatchObject({ code: 'EVENT_TASK_ID_MISMATCH' })
+    expect((await collect(store)).map(item => item.eventId)).toEqual(['evt-1', 'evt-2'])
+  })
   test('preserves append order even when timestamps are out of order', async () => {
     const store = new EventStore(taskRoot())
     await store.append(event('evt-1', 'plan.proposed', '2026-08-16T02:00:00.000Z'))

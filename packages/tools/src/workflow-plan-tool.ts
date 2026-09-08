@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import path from 'node:path'
 
 import {
@@ -8,7 +8,8 @@ import {
   type WorkflowPlan,
 } from '@data-analysis-agent/contracts'
 import type { ProjectToolDefinition } from '@data-analysis-agent/harness-adapter'
-import { EventStore, PlanStore } from '@data-analysis-agent/workflow-core'
+import { assertReplanSafety, EventStore, PlanStore, project } from '@data-analysis-agent/workflow-core'
+import { waitForApproval } from './approval-wait.js'
 
 
 export interface WorkflowPlanRequest {
@@ -59,8 +60,7 @@ function record(value: unknown): Record<string, unknown> | undefined {
 
 
 function equivalentPath(left: string, right: string): boolean {
-  return path.resolve(left).replaceAll('/', '\\').toLowerCase()
-    === path.resolve(right).replaceAll('/', '\\').toLowerCase()
+  return path.relative(path.resolve(left), path.resolve(right)) === ''
 }
 
 
@@ -119,23 +119,45 @@ export function createWorkflowPlanTool(options: WorkflowPlanToolOptions): Projec
       }
       const plans = new PlanStore(trustedRoot)
       const history = await plans.history(request.taskId)
-      await plans.append(request.plan, request.reason)
       const events = new EventStore(trustedRoot)
-      await events.append(event(
+      const priorEvents = []
+      for await (const item of events.read(request.taskId)) priorEvents.push(item)
+      const previous = history.at(-1)
+      if (previous !== undefined) {
+        const state = project(priorEvents)
+        if (state.planVersion !== previous.planVersion) throw new Error('WORKFLOW_PLAN_STATE_MISMATCH')
+        if (Object.values(state.stages).some(stage => ['running', 'awaiting_approval'].includes(stage.status))) {
+          throw new Error('WORKFLOW_PLAN_STAGE_ACTIVE')
+        }
+        assertReplanSafety(previous, request.plan, Object.entries(state.stages)
+          .filter(([, stage]) => stage.status === 'completed').map(([id]) => id))
+      }
+      const proposal = event(
         request,
         history.length === 0 ? 'plan.proposed' : 'plan.revised',
         { plan: request.plan },
         now,
         eventId,
-      ))
+      )
+      project([...priorEvents, proposal])
+      await plans.append(request.plan, request.reason, () => events.appendBatch([proposal], { validateProjection: true }))
       if (signal.aborted) throw new Error('WORKFLOW_PLAN_CANCELLED')
       const requestId = `plan:${request.plan.planVersion}`
-      const decision = await options.requestApproval({
+      const decision = await waitForApproval(() => options.requestApproval({
         id: requestId,
-        summary: `Approve workflow plan version ${request.plan.planVersion}`,
-      })
+        summary: `Approve workflow plan version ${request.plan.planVersion}; task=${request.taskId}; `
+          + `planDigest=${createHash('sha256').update(JSON.stringify(request.plan)).digest('hex')}\n`
+          + request.plan.stages.map(stage => `${stage.id}: ${stage.operation}; risks=${stage.risks.join(', ')}; `
+            + `inputs=${stage.inputs.map(input => input.path).join(', ')}; outputs=${stage.outputs.map(output => output.path).join(', ')}`).join('\n'),
+      }), signal, () => new Error('WORKFLOW_PLAN_CANCELLED'))
+      if (signal.aborted) throw new Error('WORKFLOW_PLAN_CANCELLED')
       if (decision === 'approved') {
-        await events.append(event(request, 'plan.approved', { requestId, actor: 'harness-user' }, now, eventId))
+        if ((await plans.latest(request.taskId))?.planVersion !== request.plan.planVersion) {
+          throw new Error('WORKFLOW_PLAN_APPROVAL_STALE')
+        }
+        await events.appendBatch([event(request, 'plan.approved', {
+          requestId, planVersion: request.plan.planVersion, actor: 'harness-user',
+        }, now, eventId)], { validateProjection: true })
       }
       return { planVersion: request.plan.planVersion, decision }
     },

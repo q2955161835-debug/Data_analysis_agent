@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { createHash } from 'node:crypto'
 import { cp, mkdtemp, readFile, rm, stat } from 'node:fs/promises'
 import path from 'node:path'
 
@@ -63,20 +63,6 @@ function capabilityRegistry(): CapabilityRegistry {
 }
 
 
-function event(taskId: string, sequence: number, type: WorkflowEvent['type'], payload: Record<string, unknown>, stageId?: string, runId = `run-${sequence}`): WorkflowEvent {
-  return {
-    schemaVersion: '1.0', eventId: `event-${String(sequence).padStart(3, '0')}-${randomUUID()}`,
-    taskId, runId, type, occurredAt: fixedTime, payload, ...(stageId === undefined ? {} : { stageId }),
-  }
-}
-
-
-async function record(store: EventStore, events: WorkflowEvent[], item: WorkflowEvent): Promise<void> {
-  events.push(item)
-  await store.append(item)
-}
-
-
 async function synchronize(store: EventStore, events: WorkflowEvent[], taskId: string): Promise<void> {
   const persisted: WorkflowEvent[] = []
   for await (const item of store.read(taskId)) persisted.push(item)
@@ -129,7 +115,9 @@ describe('offline DSH plugin golden path', () => {
 
     const context = createFakeProfileContext()
     context.dataAnalysis.workspaceRoot = workspaceRoot
-    context.dataAnalysis.pythonCommand = path.resolve('.venv', 'Scripts', 'python.exe')
+    context.dataAnalysis.pythonCommand = process.platform === 'win32'
+      ? path.resolve('.venv', 'Scripts', 'python.exe') : path.resolve('.venv', 'bin', 'python')
+    const approvalSpy = vi.spyOn(context.approval, 'request')
     const dispose = await apply(context, context.dataAnalysis)
     expect(context.systemPrompt.sections.map(section => section.name)).toContain('data-analysis:workflow')
     expect(context.tools.catalog.map(tool => tool.name)).toEqual(['workflow_plan', 'worker_run', 'scraping_run', 'delivery_publish'])
@@ -148,9 +136,15 @@ describe('offline DSH plugin golden path', () => {
 
     const store = new EventStore(created.taskRoot)
     const events: WorkflowEvent[] = []
-    let sequence = 1
-    await record(store, events, event(requirement.taskId, sequence++, 'plan.proposed', { plan }, undefined, 'plan-v1'))
-    await record(store, events, event(requirement.taskId, sequence++, 'plan.approved', { requestId: 'plan-v1', actor: 'user' }, undefined, 'plan-v1'))
+    const policy = context.handlers.get('tools/pre-execute')![0]!
+    const executeThroughPolicy = (name: string, args: unknown) => policy(
+      { name, arguments: args },
+      () => registeredTool(context, name).execute(args, new AbortController().signal),
+    )
+    expect(await executeThroughPolicy('workflow_plan', {
+      taskId: requirement.taskId, taskRoot: created.taskRoot, plan, reason: 'Initial analysis plan',
+    })).toEqual({ planVersion: 1, decision: 'approved' })
+    await synchronize(store, events, requirement.taskId)
 
     const worker = registeredTool(context, 'worker_run')
     const kpiRun = 'run-kpi'
@@ -172,8 +166,10 @@ describe('offline DSH plugin golden path', () => {
     const revised = revisePlan({
       current: plan, completedStageIds: [kpiStage.id], reason: 'failed-assumption', evidence: [artifactRef(enterpriseEvidence)],
     }, capabilityRegistry())
-    await record(store, events, event(requirement.taskId, sequence++, 'plan.revised', { plan: revised }, undefined, 'plan-v2'))
-    await record(store, events, event(requirement.taskId, sequence++, 'plan.approved', { requestId: 'plan-v2', actor: 'user' }, undefined, 'plan-v2'))
+    expect(await executeThroughPolicy('workflow_plan', {
+      taskId: requirement.taskId, taskRoot: created.taskRoot, plan: revised, reason: 'New enterprise evidence',
+    })).toEqual({ planVersion: 2, decision: 'approved' })
+    await synchronize(store, events, requirement.taskId)
     expect(project(events).planVersion).toBe(2)
     expect(project(events).stages[kpiStage.id]?.status).toBe('completed')
 
@@ -208,8 +204,6 @@ describe('offline DSH plugin golden path', () => {
     await synchronize(store, events, requirement.taskId)
 
     const publishStage = revised.stages.find(stage => stage.operation === 'delivery.publish')!
-    const publishRun = 'event-publish'
-    await record(store, events, event(requirement.taskId, sequence++, 'stage.started', {}, publishStage.id, publishRun))
 
     const request: DeliveryPublishRequest = {
       taskId: requirement.taskId, taskRoot: created.taskRoot, stageId: publishStage.id, runId: packageRun,
@@ -220,12 +214,15 @@ describe('offline DSH plugin golden path', () => {
     await expect(readFile(path.join(created.taskRoot, 'output', 'final', 'v001', 'report.txt'))).rejects.toMatchObject({ code: 'ENOENT' })
 
     const approval = createDeliveryApprovalRequest(request)
-    await record(store, events, event(requirement.taskId, sequence++, 'tool.requested', { requestId: approval.id }, publishStage.id, publishRun))
-    await record(store, events, event(requirement.taskId, sequence++, 'delivery.approved', { requestId: approval.id, actor: 'user', requestDigest: approval.requestDigest }, publishStage.id, publishRun))
+    const result = await executeThroughPolicy('delivery_publish', request) as { published: ArtifactRecord[] }
+    await synchronize(store, events, requirement.taskId)
     expect(project(events).approvals[approval.id]?.requestDigest).toBe(approval.requestDigest)
-    const result = await createDeliveryTool({ taskRootFor: () => created.taskRoot, getState: async () => project(events), now: () => fixedTime }).execute(request, new AbortController().signal)
-    for (const artifact of result.published) await record(store, events, event(requirement.taskId, sequence++, 'artifact.published', { artifact }, publishStage.id, publishRun))
-    await record(store, events, event(requirement.taskId, sequence++, 'stage.completed', {}, publishStage.id, publishRun))
+    expect(approvalSpy).toHaveBeenCalledTimes(3)
+    for (const artifact of result.published) {
+      const contents = await readFile(path.join(created.taskRoot, artifact.path))
+      expect(createHash('sha256').update(contents).digest('hex')).toBe(artifact.sha256)
+      expect(contents.byteLength).toBe(artifact.bytes)
+    }
 
     const replayed = []
     for await (const item of store.read(requirement.taskId)) replayed.push(item)

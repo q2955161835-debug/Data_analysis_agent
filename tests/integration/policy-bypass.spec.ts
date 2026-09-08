@@ -74,7 +74,7 @@ describe('policy bypass resistance', () => {
     }))).toMatchObject({ kind: 'ask' })
   })
 
-  test('denies path mutation and requires separate delivery approval after validation', () => {
+  test('denies path mutation and admits validated delivery to its internal approval gate', () => {
     const current = state()
     current.approvals['plan:1'] = { decision: 'approved', actor: 'user', occurredAt: '2026-08-16T01:00:00.000Z' }
     const engine = createPolicyEngine({ taskId: 'task-1', taskRoot, getState: () => current })
@@ -91,7 +91,8 @@ describe('policy bypass resistance', () => {
       path: 'output/acceptance/validation.json', sha256: 'a'.repeat(64), bytes: 1,
       createdAt: '2026-08-16T01:00:00.000Z', mediaType: 'application/vnd.da.validation+json',
     })
-    expect(engine.evaluate(deliveryCall)).toMatchObject({ kind: 'ask' })
+    expect(engine.evaluate(deliveryCall)).toEqual({ kind: 'allow' })
+    expect(current.approvals.delivery).toBeUndefined()
   })
 
   test('installs both Harness policy layers and records only a safe result summary', async () => {

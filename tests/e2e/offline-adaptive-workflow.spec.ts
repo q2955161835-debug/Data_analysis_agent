@@ -343,7 +343,7 @@ describe('offline adaptive cross-domain workflow', () => {
       allowedRiskClasses: ['read', 'network', 'write', 'destructive', 'external_code'],
       now: () => fixedTime,
     })
-    expect(offline.definitions.size).toBe(3)
+    expect([...offline.definitions.keys()]).toEqual(['workflow_plan', 'worker_run', 'scraping_run', 'delivery_publish'])
     expect((await installedSkills.runtime.catalog()).map(skill => skill.name)).toEqual(
       [...CORE_SKILL_NAMES].sort((left, right) => left.localeCompare(right)),
     )
@@ -353,14 +353,14 @@ describe('offline adaptive cross-domain workflow', () => {
       taskRoot,
       getState: () => currentState!,
     })
-    const authorize = async (call: ProjectToolCall, delivery = false): Promise<void> => {
+    const authorize = async (call: ProjectToolCall): Promise<void> => {
       const decision = policy.evaluate(call)
       expect(decision.kind).toBe('ask')
       if (decision.kind !== 'ask') throw new Error('offline replay expected an approval request')
       const request = policy.lastRequest(decision.requestId)
       expect(request).toBeDefined()
       await append('tool.requested', { requestId: request!.id }, call.stageId, call.runId)
-      await append(delivery ? 'delivery.approved' : 'tool.approved', {
+      await append('tool.approved', {
         requestId: request!.id,
         actor: 'user',
         requestDigest: request!.requestDigest,
@@ -454,7 +454,6 @@ describe('offline adaptive cross-domain workflow', () => {
 
     const deliveryStage = currentPlan.stages.find(stage => stage.capability === 'delivery')!
     expect(nextRunnableStages(currentPlan, currentState!).map(stage => stage.id)).toContain(deliveryStage.id)
-    await append('stage.started', {}, deliveryStage.id, 'run-007')
     for (const skill of deliveryStage.skills) {
       await installedSkills.runtime.activate({
         name: skill,
@@ -478,17 +477,15 @@ describe('offline adaptive cross-domain workflow', () => {
       toolName: 'delivery_publish', args: deliveryArgs, taskId: fixture.taskId,
       stageId: deliveryStage.id, runId: 'run-007',
     }
-    await authorize(deliveryCall, true)
+    expect(policy.evaluate(deliveryCall)).toEqual({ kind: 'allow' })
+    const approvalSpy = vi.spyOn(offline.bridge, 'requestApproval')
     const deliveryTool = offline.definitions.get('delivery_publish')!
     const deliveryResult = await deliveryTool.execute(
       deliveryArgs,
       new AbortController().signal,
     ) as { published: ArtifactRecord[] }
     offline.notifyToolResult(deliveryCall, deliveryResult)
-    for (const artifact of deliveryResult.published) {
-      await append('artifact.published', { artifact }, deliveryStage.id, 'run-007')
-    }
-    await append('stage.completed', {}, deliveryStage.id, 'run-007')
+    expect(approvalSpy).toHaveBeenCalledTimes(1)
     await installedSkills.flush()
 
     const events = await readEvents()

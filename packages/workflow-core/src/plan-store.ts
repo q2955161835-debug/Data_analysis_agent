@@ -96,7 +96,7 @@ export class PlanStore {
     return stored
   }
 
-  async append(plan: WorkflowPlan, reason: string): Promise<void> {
+  async append(plan: WorkflowPlan, reason: string, commitEvidence?: () => Promise<void>): Promise<void> {
     validatePlan(plan)
     if (reason.trim().length === 0) workflowError('PLAN_REASON_REQUIRED', 'append reason is required')
     const planRoot = await this.#planRoot()
@@ -136,14 +136,25 @@ export class PlanStore {
       const currentPath = path.join(planRoot, 'current.json')
       const currentTemporary = `${currentPath}.${randomUUID()}.tmp`
       let versionPublished = false
+      let currentPublished = false
       try {
         await writeFile(versionTemporary, content, { encoding: 'utf8', flag: 'wx' })
         await rename(versionTemporary, versionPath)
         versionPublished = true
         await writeFile(currentTemporary, content, { encoding: 'utf8', flag: 'wx' })
         await rename(currentTemporary, currentPath)
+        currentPublished = true
+        await commitEvidence?.()
       } catch (error) {
         if (versionPublished) await rm(versionPath, { force: true })
+        if (currentPublished) {
+          const previous = history.at(-1)
+          if (previous === undefined) await rm(currentPath, { force: true })
+          else {
+            await writeFile(currentTemporary, `${JSON.stringify(previous, null, 2)}\n`, { encoding: 'utf8', flag: 'wx' })
+            await rename(currentTemporary, currentPath)
+          }
+        }
         if (error instanceof WorkflowCoreError) throw error
         workflowError('PLAN_STORE_WRITE_FAILED', 'plan append could not be published atomically', {
           cause: error instanceof Error ? error.message : String(error),

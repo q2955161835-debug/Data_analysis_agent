@@ -18,6 +18,7 @@ let state: WorkflowState
 
 async function prepare(): Promise<void> {
   const report = 'validated candidate\n'
+  await mkdir(path.join(taskRoot, 'work'), { recursive: true })
   await mkdir(path.join(taskRoot, 'output', 'candidate', 'run-1'), { recursive: true })
   await mkdir(path.join(taskRoot, 'output', 'acceptance'), { recursive: true })
   await writeFile(path.join(taskRoot, reportPath), report)

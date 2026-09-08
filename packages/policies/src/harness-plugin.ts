@@ -293,11 +293,14 @@ export function installWorkspaceHarnessPolicyPlugin(
       const boundary = dynamicBoundary(call, options)
       if (boundary.kind === 'deny') return boundary
       try {
-        const state = await options.getState(call.taskId)
+        const state = call.toolName === 'workflow_plan' ? undefined : await options.getState(call.taskId)
         return createPolicyEngine({
           taskId: call.taskId,
           taskRoot: options.taskRootFor(call.taskId),
-          getState: () => state,
+          getState: () => {
+            if (state === undefined) throw new Error('POLICY_WORKFLOW_STATE_UNAVAILABLE')
+            return state
+          },
         }).evaluate(call)
       } catch {
         return { kind: 'deny', reason: 'POLICY_WORKFLOW_STATE_UNAVAILABLE' }

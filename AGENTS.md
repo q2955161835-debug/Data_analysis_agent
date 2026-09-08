@@ -11,7 +11,7 @@
 3. `packages/workflow-core/`：计划 DAG、版本历史、事件投影、重规划、恢复与分叉。
 4. `packages/policies/`：计划、风险工具和最终交付三道审批门及路径/网络/数据诚信策略。
 5. `packages/skills-runtime/` 与 `skills/core/`：13 个内置核心 Skills、来源账本、按需加载和激活审计。
-6. `packages/tools/`：`worker_run`、`scraping_run`、`delivery_publish` Harness Tools。
+6. `packages/tools/`：`workflow_plan`、`worker_run`、`scraping_run`、`delivery_publish` Harness Tools；计划与交付审批由工具记录，发布事件批次原子写入。
 7. `python/da_worker/`：单次调用、受路径和输出预算约束的 Python Worker。
 8. `packages/workspace/` 与 `templates/workspace/`：多任务工作区、任务脚手架、索引和归档。
 
@@ -30,6 +30,7 @@
 - Harness 适配入口：`packages/harness-adapter/src/index.ts`
 - 工作流公共入口：`packages/workflow-core/src/index.ts`
 - 工具公共入口：`packages/tools/src/index.ts`
+- 计划审批：`packages/tools/src/workflow-plan-tool.ts`；交付生命周期：`packages/tools/src/delivery-lifecycle.ts`。
 - Skills runtime 入口：`packages/skills-runtime/src/index.ts`
 - Python CLI：`python/da_worker/cli.py`
 - Python 请求分派：`python/da_worker/runner.py`

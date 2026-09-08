@@ -186,6 +186,10 @@ export function project(eventValues: Iterable<WorkflowEvent>): WorkflowState {
         workflowError('WORKFLOW_STATE_TRANSITION_INVALID', 'a workflow cannot propose a second initial plan')
         break
       case 'plan.approved': {
+        const version = record(event.payload).planVersion
+        if (version !== undefined && version !== state.planVersion) {
+          workflowError('WORKFLOW_PLAN_APPROVAL_STALE', 'approval must match the current plan version')
+        }
         const [requestId, decision] = approval(event, 'approved')
         state.approvals[requestId] = decision
         state.approvals[`plan:${state.planVersion}`] = decision
