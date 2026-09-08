@@ -586,7 +586,7 @@ async function sessionArtifact(sessionFile, sessionsRoot) {
   return artifact
 }
 
-export async function readOwnedSessions(before, sessionsRoot, expectedTaskRoot, startedAt, endedAt = Date.now()) {
+export async function readOwnedSessions(before, sessionsRoot, expectedTaskRoot, startedAt, endedAt = Date.now(), { includeEvents = false } = {}) {
   if (!(before instanceof Set) || typeof expectedTaskRoot !== 'string' || !path.isAbsolute(expectedTaskRoot)
     || !Number.isSafeInteger(startedAt) || !Number.isSafeInteger(endedAt) || endedAt < startedAt) {
     fail('LIVE_HEADLESS_SESSION_EVIDENCE_MISSING')
@@ -608,7 +608,7 @@ export async function readOwnedSessions(before, sessionsRoot, expectedTaskRoot, 
   for (const { artifact, sessionFile } of candidates) {
     const lines = artifact.content.split('\n').filter(Boolean); const events = []
     try { for (const line of lines) events.push(...decodeStorageRecord(JSON.parse(line))) } catch { fail('LIVE_HEADLESS_SESSION_DECODE_FAILED') }
-    decoded.push({ summary: summarizeSession(events, sessionFile), sessionFile })
+    decoded.push({ summary: summarizeSession(events, sessionFile), sessionFile, ...(includeEvents ? { events } : {}) })
   }
   return decoded
 }

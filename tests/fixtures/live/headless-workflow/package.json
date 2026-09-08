@@ -1,0 +1,12 @@
+{
+  "name": "@data-analysis-agent/live-headless-workflow",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": "./index.js",
+  "files": ["index.js", "spec.js"],
+  "dependencies": {
+    "@data-analysis-agent/workflow-core": "0.1.0",
+    "@data-analysis-agent/tools": "0.1.0"
+  }
+}

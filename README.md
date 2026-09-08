@@ -116,7 +116,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\acceptance-offline
 corepack pnpm run doctor --require-live-deepseek
 ```
 
-受控 Headless E2E 仅用于 M4 的本机专用测试凭据验证。它必须显式 opt-in，先将项目包构建为临时本地 tarball，再在官方 `DSH_HOME` 下临时安装同名 Headless Profile；只允许两个精确的 `worker_run` 审批，并在第五次模型请求前阻断。它不会读取 `.credentials.yaml`、不会继承 `DEEPSEEK_API_KEY` 进子进程，也不会输出 prompt、模型回复或 Key。成功后仅打印安全的 session/event/哈希摘要并清理自身 Profile；失败时只输出稳定错误码。
+受控 Headless E2E 用于 M4 完整工具链验收，必须显式 opt-in。`scripts/live-headless-workflow.mjs` 将本地 tarball 安装到独立的官方 Headless Profile，保持官方 one-shot driver，运行质量、统计、候选 DOCX、独立验证、最终发布五阶段。测试策略只允许预定参数和实际产物哈希，故意拒绝第一次风险操作，再核验新请求 ID 的批准。预算为最多 12 次模型调用、每次 2048 token、总计 12 分钟。不会读取凭据文件或向子进程继承 API Key；结束后清理自有会话和 Profile，通过时还清理合成任务，仅保留安全摘要和独立复算结果。
 
 ```powershell
 $env:DSH_HOME = 'D:\29551\deepseek-harness'
@@ -126,7 +126,9 @@ corepack pnpm test:live:headless
 
 普通离线测试不会收集 `tests/live/`，未设置 `DA_RUN_LIVE_HEADLESS=1` 的上述命令安全失败，不能作为真实验收绿灯。
 
-可用 `--max-model-calls`、`--max-tokens` 与 `--timeout-ms` 仅下调本次 runner 的既定安全上限；runner 将次数/token 传给 test-only limits 插件，并从启动起对构建、安装、composition 和 Headless 共用同一 deadline。它只把两条完整 `worker_run` 调用的 SHA-256 传入子进程；policy approval reason 绑定同一 digest，改动任一调用参数或重放均不能获批。
+旧的两 Worker 小冒烟保留为 `corepack pnpm test:live:headless:smoke`，可用 `--max-model-calls`、`--max-tokens` 与 `--timeout-ms` 下调其 4 次/1024 token/3 分钟上限。它只证明两次 Worker 的受控调用，不代表五阶段完整交付；完整入口共享构建、安装与任务 deadline，并核验官方流式事件、逐项审批关联、源数据不变、候选/final 哈希和独立 DOCX 数值复算。
+
+费用预估按 [DeepSeek 官方价目表](https://api-docs.deepseek.com/quick_start/pricing/) 的 2026-09-08 快照：Flash 峰时每百万未缓存输入 $0.44、输出 $1.32。按每次输入保守取 1,048,576 tokens、输出 2048 tokens、最多 12 次，预算对应的保守成本估算约 $5.57；本夹具实际上下文远小于该上界。此为价格快照估算，非实时账单或供应商价格承诺；实际计数和耗时以安全报告为准。
 
 官方 Web 真实验收同样必须从当前终端显式设置 `DSH_HOME` 与 `DA_RUN_LIVE_WEB=1`，并传入 `--archived-project` 和 Doctor 回读的 `--model deepseek-v4-flash`。runner 仅安装本任务 identity 的临时 Profile，使用官方 base/Web/Data Analysis bundle、local tarball，以及 Codex 内置浏览器或受限 Playwright；真实归档须先经文本、Office XML 与相对路径的凭据/PII 预检，只复制 `input/`、聊天和 `request` 文本，`task.json`/`metadata.json` 一律拒绝，既有 `work/`/`output/` 不进入 blind scope。`--surface-smoke` 是单独的零模型 loopback/UI 诊断，绝不构成真实工作流验收；缺少五阶段工具事件、Skills、candidate/validation、审批/final、刷新或源哈希证据时，以 `LIVE_WEB_WORKFLOW_EVIDENCE_BLOCKED` 非零退出。runner 的通过结论只证明链路，真实归档的需求覆盖、方法和内容仍需独立盲评。
 
