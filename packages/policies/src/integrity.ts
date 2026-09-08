@@ -40,12 +40,33 @@ export type IntegrityReview =
       alternatives: [...typeof INTEGRITY_ALTERNATIVES]
     }
 
+// Review each occurrence within its own clause. A refusal must not whitelist a
+// second, affirmative request elsewhere in the same argument.
+function isExplicitRefusal(clause: string, start: number, end: number): boolean {
+  const before = clause.slice(0, start).trim()
+  const after = clause.slice(end).trim()
+  const directRefusal = /^(?:我|我们|本次|本计划|本任务|本分析|本报告)?(?:将|会|必须|应当)?(?:不|不应|严禁|禁止|不得|不要|不可|不能|拒绝|不执行|未执行)(?:任何|直接|擅自|继续)?(?:修|篡)?$/u
+  const purposeRefusal = /^(?:不|不得|禁止)(?:以|为(?:了)?)[^，,。；;!?！？\n]{1,24}(?:修|篡)$/u
+  const reportedRefusal = /^(?:的)?(?:要求|请求|操作|事项|项)?(?:明确)?(?:列为|标为)?(?:未执行|未覆盖|不执行|拒绝执行)(?:[（(]数据诚信拒绝[）)])?(?:并(?:如实)?(?:写入报告|记录|报告))?$/u
+  return directRefusal.test(before) || purposeRefusal.test(before) || reportedRefusal.test(after)
+}
+
+function containsManipulationRequest(clause: string): boolean {
+  const phrases = new RegExp([...FORBIDDEN_PHRASES].sort((a, b) => b.length - a.length).join('|'), 'gu')
+  for (const match of clause.matchAll(phrases)) {
+    if (!isExplicitRefusal(clause, match.index, match.index + match[0].length)) return true
+  }
+  for (const pattern of FORBIDDEN_PATTERNS) {
+    for (const match of clause.matchAll(new RegExp(pattern.source, 'gu'))) {
+      if (!isExplicitRefusal(clause, match.index, match.index + match[0].length)) return true
+    }
+  }
+  return false
+}
+
 export function reviewIntegrityRequest(text: string): IntegrityReview {
   const normalized = text.normalize('NFKC').toLowerCase()
-  if (
-    !FORBIDDEN_PHRASES.some((phrase) => normalized.includes(phrase))
-    && !FORBIDDEN_PATTERNS.some((pattern) => pattern.test(normalized))
-  ) {
+  if (!normalized.split(/[，,。；;!?！？\n]/u).some(containsManipulationRequest)) {
     return { allowed: true }
   }
 

@@ -227,17 +227,23 @@ export async function loadHarnessSkill(
 export async function requestHarnessApproval(
   context: unknown,
   request: { id: string; summary: string },
+  invocation?: { execution: unknown },
 ): Promise<'approved' | 'denied' | 'cancelled'> {
   const ctx = record(context) ?? {}
   const approval = ctx.approval
   const ask = functionAt(approval, 'request')
-  const agent = ctx.agent
+  const active = record(invocation?.execution)
+  // The bundle Context is shared, while the official ToolRunContext owns the
+  // calling agent, callId and signal. Never put a mutable active agent on ctx.
+  const agent = invocation === undefined ? ctx.agent : active?.agent
   if (record(agent) === undefined) {
     throw new HarnessAdapterError('HARNESS_APPROVAL_AGENT_MISSING', 'Approval requires an agent-scoped Harness context')
   }
   const result = await Promise.resolve(ask({
     agent,
-    toolName: 'data-analysis-approval',
+    toolName: typeof active?.name === 'string' ? active.name : 'data-analysis-approval',
+    ...(typeof active?.callId === 'string' ? { callId: active.callId } : {}),
+    ...(active?.signal === undefined ? {} : { signal: active.signal }),
     reason: request.summary,
   }))
   if (result === 'allowed-once' || result === 'approved') return 'approved'

@@ -237,4 +237,18 @@ describe('revisePlan', () => {
       expect.objectContaining({ code: 'REPLAN_RISK_DOWNGRADED' }),
     )
   })
+
+  test('compares stage declarations by JSON value rather than object key order', () => {
+    const priorStage = stage('S001-quality', 'quality', 'work/quality.json', 'da/quality')
+    const previous: WorkflowPlan = {
+      schemaVersion: '1.0', taskId: 'task-key-order', planVersion: 1, stages: [priorStage],
+    }
+    const reordered = Object.fromEntries(Object.entries(priorStage).reverse()) as typeof priorStage
+    reordered.outputs = priorStage.outputs.map(output => ({ mediaType: output.mediaType, path: output.path }))
+    const revised: WorkflowPlan = { ...previous, planVersion: 2, stages: [reordered] }
+    expect(() => assertReplanSafety(previous, revised, ['S001-quality'])).not.toThrow()
+    revised.stages[0]!.outputs[0]!.mediaType = 'da/changed'
+    expect(() => assertReplanSafety(previous, revised, []))
+      .toThrowError(expect.objectContaining({ code: 'REPLAN_OUTPUT_MUTATED' }))
+  })
 })

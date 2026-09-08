@@ -37,7 +37,7 @@ const PROJECT_PACKAGES = [
   ['@data-analysis-agent/tools', 'packages/tools'],
   ['@data-analysis-agent/profile', 'packages/profile-data-analysis'],
 ]
-const LOCAL_PACKAGE_DIRECTORIES = { workspace: 'packages/workspace' }
+const LOCAL_PACKAGE_DIRECTORIES = { workspace: 'packages/workspace', 'workflow-core': 'packages/workflow-core' }
 
 
 function fail(code) { throw new Error(code) }
@@ -360,7 +360,7 @@ export function parseLiveWebOptions(argv) {
       surfaceSmoke = true
       continue
     }
-    if (!['--archived-project', '--model', '--max-model-calls', '--max-tokens', '--timeout-ms'].includes(token)) fail('LIVE_WEB_ARGUMENT_INVALID')
+    if (!['--archived-project', '--model', '--max-model-calls', '--max-tokens', '--timeout-ms', '--browser'].includes(token)) fail('LIVE_WEB_ARGUMENT_INVALID')
     if (values.has(token)) fail('LIVE_WEB_ARGUMENT_INVALID')
     const value = argv[index + 1]
     if (value === undefined || value.startsWith('--')) fail('LIVE_WEB_ARGUMENT_INVALID')
@@ -373,7 +373,11 @@ export function parseLiveWebOptions(argv) {
   if (archivedProject !== undefined && !path.isAbsolute(archivedProject)) fail('LIVE_WEB_ARCHIVED_PROJECT_INVALID')
   const model = values.get('--model')
   if (model !== 'deepseek-v4-flash') fail('LIVE_WEB_MODEL_INVALID')
+  const browser = values.get('--browser') ?? 'playwright'
+  if (!['playwright', 'codex'].includes(browser)) fail('LIVE_WEB_ARGUMENT_INVALID')
+  const timeoutLimit = browser === 'codex' ? 1_800_000 : DEFAULT_TIMEOUT_MS
   return {
+    browser,
     surfaceSmoke,
     archivedProject: archivedProject === undefined ? undefined : path.resolve(archivedProject),
     model,
@@ -384,8 +388,8 @@ export function parseLiveWebOptions(argv) {
       ? boundedPositiveInteger(values.get('--max-tokens'), 'LIVE_WEB_LIMIT_INVALID', DEFAULT_MAX_TOKENS)
       : DEFAULT_MAX_TOKENS,
     timeoutMs: values.has('--timeout-ms')
-      ? boundedPositiveInteger(values.get('--timeout-ms'), 'LIVE_WEB_LIMIT_INVALID', DEFAULT_TIMEOUT_MS)
-      : DEFAULT_TIMEOUT_MS,
+      ? boundedPositiveInteger(values.get('--timeout-ms'), 'LIVE_WEB_LIMIT_INVALID', timeoutLimit)
+      : timeoutLimit,
   }
 }
 
@@ -397,7 +401,18 @@ export function assertLiveWebGate(options, environment = process.env) {
 }
 
 
-export function createLiveWebProfileManifest(artifacts, manifest) {
+export function lockedHarnessOverrides(lockfile) {
+  const versions = {}
+  for (const [, name, version] of lockfile.matchAll(/^ {2}'(@deepseek-ai\/[^'@]+)@([^'(]+)':$/gmu)) {
+    if (versions[name] !== undefined && versions[name] !== version) fail('LIVE_WEB_HARNESS_LOCK_AMBIGUOUS')
+    versions[name] = version
+  }
+  if (Object.keys(versions).length === 0) fail('LIVE_WEB_HARNESS_LOCK_MISSING')
+  return versions
+}
+
+
+export function createLiveWebProfileManifest(artifacts, manifest, harnessOverrides = {}) {
   if (typeof artifacts !== 'object' || artifacts === null || Array.isArray(artifacts)) fail('LIVE_WEB_ARTIFACTS_INVALID')
   const dependencies = Object.fromEntries(Object.entries(artifacts).map(([name, filename]) => [name, fileReference(filename)]))
   const harnessDependencies = rootVersions(manifest)
@@ -407,7 +422,7 @@ export function createLiveWebProfileManifest(artifacts, manifest) {
     private: true,
     type: 'module',
     packageManager: 'pnpm@10.23.0',
-    pnpm: { overrides: dependencies },
+    pnpm: { overrides: { ...harnessOverrides, ...dependencies } },
     dependencies: {
       ...dependencies,
       ...harnessDependencies,
@@ -600,7 +615,13 @@ async function requireCommand(command, args, options, code) {
     if (result.deadlineExpired) fail('LIVE_WEB_TOTAL_TIMEOUT')
     fail(`${code}_TIMEOUT`)
   }
-  if (result.code !== 0) fail(code)
+  if (result.code !== 0) {
+    if (code === 'LIVE_WEB_PROFILE_INSTALL_FAILED') {
+      const reason = /\bERR_PNPM_([A-Z_]+)\b/u.exec(`${result.stdout}\n${result.stderr}`)?.[1]
+      if (reason !== undefined) fail(`${code}_${reason}`)
+    }
+    fail(code)
+  }
 }
 
 
@@ -683,8 +704,9 @@ function isOwnProfile(profileDir) {
 
 async function writeProfile(profileDir, artifacts) {
   const rootManifest = JSON.parse(await readFile(path.join(PROJECT_ROOT, 'package.json'), 'utf8'))
+  const harnessOverrides = lockedHarnessOverrides(await readFile(path.join(PROJECT_ROOT, 'pnpm-lock.yaml'), 'utf8'))
   const externalArtifacts = Object.fromEntries(Object.entries(artifacts).map(([name, filename]) => [name, path.relative(profileDir, filename)]))
-  await writeFile(path.join(profileDir, 'package.json'), `${JSON.stringify(createLiveWebProfileManifest(externalArtifacts, rootManifest), null, 2)}\n`, { encoding: 'utf8', flag: 'wx' })
+  await writeFile(path.join(profileDir, 'package.json'), `${JSON.stringify(createLiveWebProfileManifest(externalArtifacts, rootManifest, harnessOverrides), null, 2)}\n`, { encoding: 'utf8', flag: 'wx' })
   await writeFile(path.join(profileDir, 'cordis.patch.yml'), createLiveWebProfilePatch(), { encoding: 'utf8', flag: 'wx' })
   await writeFile(path.join(profileDir, 'pnpm-workspace.yaml'), 'packages:\n  - .\n', { encoding: 'utf8', flag: 'wx' })
 }
@@ -701,12 +723,14 @@ async function installProfile(dshHome, artifacts, runRoot, deadline) {
     await writeProfile(profileDir, artifacts)
     await requireCommand(pnpmCommand(), [
       'pnpm', `--config.userconfig=${path.join(runRoot, 'pnpm-userconfig.cjs')}`,
-      'install', '--offline', '--ignore-workspace', '--lockfile=false', '--ignore-scripts', '--config.link-workspace-packages=false',
+      'install', '--prefer-offline', '--ignore-workspace', '--lockfile=false', '--ignore-scripts', '--config.link-workspace-packages=false',
     ], {
       cwd: profileDir,
       env: createPnpmEnvironment(),
       timeoutMs: remainingLiveWebBudget(deadline),
       deadline,
+      captureStdout: true,
+      captureStderr: true,
     }, 'LIVE_WEB_PROFILE_INSTALL_FAILED')
     return profileDir
   } catch (error) {
@@ -1047,7 +1071,7 @@ async function readUiCheckpoint(filename) {
 }
 
 
-async function workflowEvidence(taskId, taskRoot) {
+export async function workflowEvidence(taskId, taskRoot) {
   const { EventStore, project } = await import(localPackageModuleUrl('workflow-core').href)
   const events = []
   for await (const event of new EventStore(taskRoot).read(taskId)) events.push(event)
@@ -1141,7 +1165,7 @@ async function main() {
   const deadline = createLiveWebDeadline(startedAt, options.timeoutMs)
   const dshHome = path.resolve(process.env.DSH_HOME)
   const runRoot = path.join(PROJECT_ROOT, 'try', 'live-real-project', safeRunId())
-  const channel = browserChannel()
+  const channel = options.browser === 'playwright' ? browserChannel() : undefined
   let phase = 'source-inspection'
   let profileDir
   let web
@@ -1199,9 +1223,15 @@ async function main() {
     phase = 'web-health'
     await requireWebHealth(web.url, deadline)
     phase = 'ui-e2e'
-    await runPlaywright(
-      web.url, channel, task, options, runRoot, deadline, path.join(dshHome, 'sessions'), sessionStartedAt,
-    )
+    if (options.browser === 'codex') {
+      const { runCodexBrowser } = await import('./live-web-codex.mjs')
+      await runCodexBrowser({ url: web.url, task, options, runRoot, deadline,
+        sessionsRoot: path.join(dshHome, 'sessions'), sessionStartedAt })
+    } else {
+      await runPlaywright(
+        web.url, channel, task, options, runRoot, deadline, path.join(dshHome, 'sessions'), sessionStartedAt,
+      )
+    }
     if (!options.surfaceSmoke) {
       phase = 'source-postcheck'
       if (options.archivedProject === undefined || sourceBefore === undefined || !manifestsMatch(sourceBefore, await sourceManifest(options.archivedProject, deadline))) {

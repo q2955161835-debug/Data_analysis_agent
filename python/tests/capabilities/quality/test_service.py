@@ -71,6 +71,33 @@ def test_profile_service_writes_a_hashed_report_without_touching_input(tmp_path:
     assert exc_info.value.code == "WORKER_OUTPUT_EXISTS"
 
 
+def test_profile_can_explicitly_discover_unknown_spreadsheet_fields_without_changing_input(tmp_path: Path) -> None:
+    import pandas as pd
+
+    target = tmp_path / "input" / "unknown.xlsx"
+    target.parent.mkdir()
+    pd.DataFrame({"record_id": ["001", "002"], "amount": [2.5, 7.5]}).to_excel(target, index=False)
+    before = hashlib.sha256(target.read_bytes()).hexdigest()
+    request = _request(tmp_path, "quality.profile", {"inferFields": True}, "run-inferred")
+    request.inputs[0].path = "input/unknown.xlsx"
+    request.inputs[0].media_type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    response = run_profile(request)
+    report = json.loads((tmp_path / response.artifacts[0].path).read_text(encoding="utf-8"))
+    assert report["schemaSource"] == "inferred"
+    assert report["schemaDrift"]["baselineAvailable"] is False
+    assert [(field["field"], field["logicalType"]) for field in report["fields"]] == [("record_id", "identifier"), ("amount", "number")]
+    assert response.warnings[0].code == "QUALITY_SCHEMA_INFERRED"
+    assert hashlib.sha256(target.read_bytes()).hexdigest() == before
+
+
+@pytest.mark.parametrize("parameters", [{}, {"fields": []}, {"inferFields": True, "fields": _fields()}])
+def test_profile_requires_an_unambiguous_explicit_schema_mode(tmp_path: Path, parameters: dict) -> None:
+    _prepare(tmp_path)
+    with pytest.raises(WorkerFailure) as error:
+        run_profile(_request(tmp_path, "quality.profile", parameters, "invalid-schema-mode"))
+    assert error.value.code == "QUALITY_PARAMETERS_INVALID"
+
+
 def test_clean_service_requires_approval_for_impute_and_deletion(tmp_path: Path) -> None:
     _prepare(tmp_path)
     for action in [

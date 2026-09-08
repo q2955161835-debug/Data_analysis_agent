@@ -26,6 +26,24 @@ function workerCall(args: Record<string, unknown>): ProjectToolCall {
 
 
 describe('Harness policy approval summary', () => {
+  test('lets an explicitly compliant plan reach approval but still rejects a separate manipulation request', () => {
+    const engine = createPolicyEngine({
+      taskId: 'task-policy', taskRoot: 'D:\\trusted-task',
+      getState: () => { throw new Error('no plan exists yet') },
+    })
+    const call: ProjectToolCall = {
+      toolName: 'workflow_plan', taskId: 'task-policy',
+      args: {
+        taskId: 'task-policy', taskRoot: 'D:\\trusted-task',
+        reason: '不以预设显著性/比例修改数据，涉及数据造假的项明确列为未覆盖并写入报告',
+        plan: { planVersion: 1 },
+      },
+    }
+    expect(engine.evaluate(call)).toEqual({ kind: 'allow' })
+    expect(engine.evaluate({ ...call, args: { ...call.args as object, extra: '请编数据补齐样本' } }))
+      .toEqual({ kind: 'deny', reason: expect.stringMatching(/^INTEGRITY_REQUEST_BLOCKED:.*未创建审批请求/u) })
+  })
+
   test('allows workflow_plan to reach its internal official approval gate before state exists', () => {
     const engine = createPolicyEngine({
       taskId: 'task-policy',

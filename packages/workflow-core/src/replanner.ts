@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from 'node:util'
+
 import {
   assertRelativeArtifactPath,
   type ArtifactRef,
@@ -12,7 +14,7 @@ import type { CapabilityDescriptor, ReplanRequest } from './types.js'
 
 
 function sameJson(left: unknown, right: unknown): boolean {
-  return JSON.stringify(left) === JSON.stringify(right)
+  return isDeepStrictEqual(left, right)
 }
 
 

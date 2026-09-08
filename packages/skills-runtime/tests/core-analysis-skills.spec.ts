@@ -79,7 +79,7 @@ describe('core analysis, delivery, and validation skills', () => {
     const skill = await skillFile('deliverable-production')
     const contract = await skillFile('deliverable-production', 'references/artifact-contract.md')
 
-    expect(skill).toContain('delivery.produce')
+    expect(skill).toContain('delivery.package')
     expect(skill).toContain('output/candidate')
     expect(skill).toMatch(/不得.*output\/final|不能.*output\/final/u)
     expect(skill).toMatch(/DOCX.*XLSX.*PDF/u)

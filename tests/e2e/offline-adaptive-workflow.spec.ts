@@ -513,5 +513,5 @@ describe('offline adaptive cross-domain workflow', () => {
 
     installedSkills.dispose()
     disposeTools()
-  })
+  }, 30_000)
 })

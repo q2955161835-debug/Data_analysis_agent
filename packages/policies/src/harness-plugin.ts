@@ -17,6 +17,7 @@ import { reviewIntegrityRequest } from './integrity.js'
 import { reviewNetworkRequest } from './network-policy.js'
 import { operationInvocationRisks } from './operation-risk.js'
 import { affectedPaths, evaluateMonotonicBoundary } from './path-policy.js'
+import { evaluateNativeTaskRead } from './native-read-policy.js'
 
 
 export interface PolicyEngineOptions {
@@ -32,6 +33,8 @@ export interface HarnessPolicyPluginOptions extends PolicyEngineOptions {
 
 
 export interface WorkspaceHarnessPolicyPluginOptions {
+  workspaceRoot?: string
+  readOnlySkillNames?: readonly string[]
   taskRootFor(taskId: string): string
   getState(taskId: string): Promise<WorkflowState>
   onToolResult?(summary: SafeToolResultSummary): void
@@ -158,7 +161,10 @@ export function createPolicyEngine(options: PolicyEngineOptions): PolicyEngine {
 
       for (const value of collectStrings(call.args)) {
         const integrity = reviewIntegrityRequest(value)
-        if (!integrity.allowed) return { kind: 'deny', reason: integrity.code }
+        if (!integrity.allowed) return {
+          kind: 'deny',
+          reason: `${integrity.code}: ${integrity.message} 此调用未执行，未创建审批请求。`,
+        }
       }
 
       // Planning has no workflow state yet. The tool itself validates the task
@@ -265,10 +271,36 @@ export function installHarnessPolicyPlugin(
 }
 
 
+function nativeConversationTool(
+  call: ProjectToolCall,
+  options: WorkspaceHarnessPolicyPluginOptions,
+): ProjectMonotonicToolDecision | undefined {
+  const args = record(call.args)
+  if (call.toolName === 'skill') {
+    return args !== undefined && Object.keys(args).length === 1
+      && typeof args.name === 'string' && options.readOnlySkillNames?.includes(args.name)
+      ? { kind: 'allow' }
+      : { kind: 'deny', reason: 'POLICY_SKILL_NOT_APPROVED' }
+  }
+  // This official tool only routes questions to the owning agent's user. Its
+  // answer never creates a workflow approval or grants filesystem permissions.
+  if (call.toolName === 'ask_user_question') {
+    return args !== undefined && Object.keys(args).length === 1
+      && Array.isArray(args.questions) && args.questions.length > 0
+      ? { kind: 'allow' }
+      : { kind: 'deny', reason: 'POLICY_QUESTION_INVALID' }
+  }
+  return undefined
+}
+
 function dynamicBoundary(
   call: ProjectToolCall,
   options: WorkspaceHarnessPolicyPluginOptions,
 ): ProjectMonotonicToolDecision {
+  const conversation = nativeConversationTool(call, options)
+  if (conversation !== undefined) return conversation
+  const nativeRead = evaluateNativeTaskRead(call, options.workspaceRoot)
+  if (nativeRead !== undefined) return nativeRead
   if (!/^[\p{L}\p{N}._:-]{1,128}$/u.test(call.taskId)) {
     return { kind: 'deny', reason: 'POLICY_TASK_ID_REQUIRED' }
   }
@@ -292,6 +324,10 @@ export function installWorkspaceHarnessPolicyPlugin(
     bridge.addToolPolicy(async call => {
       const boundary = dynamicBoundary(call, options)
       if (boundary.kind === 'deny') return boundary
+      const conversation = nativeConversationTool(call, options)
+      if (conversation !== undefined) return conversation
+      const nativeRead = evaluateNativeTaskRead(call, options.workspaceRoot)
+      if (nativeRead !== undefined) return nativeRead
       try {
         const state = call.toolName === 'workflow_plan' ? undefined : await options.getState(call.taskId)
         return createPolicyEngine({

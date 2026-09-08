@@ -92,6 +92,7 @@ def read_tabular_artifact(
     relative_path: str,
     *,
     sheet: str | int | None = None,
+    preserve_text: bool = False,
 ) -> TabularArtifact:
     path = resolve_in_task(task_root, relative_path, must_exist=True)
     if not path.is_file():
@@ -103,7 +104,7 @@ def read_tabular_artifact(
         frame, encoding = _read_csv(path)
     elif suffix == ".xlsx":
         try:
-            frame = load_dataframe(path, sheet=sheet)
+            frame = load_dataframe(path, sheet=sheet, preserve_text=preserve_text)
         except TabularInputError as exc:
             raise ArtifactIOError(exc.code, str(exc)) from exc
         frame.columns = _validate_columns(list(frame.columns))

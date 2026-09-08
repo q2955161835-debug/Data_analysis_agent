@@ -139,17 +139,26 @@ class CleanAction(BaseModel):
 class QualityProfileParameters(BaseModel):
     model_config = ConfigDict(populate_by_name=True, extra="forbid")
 
-    fields: list[FieldSpec] = Field(min_length=1)
+    fields: list[FieldSpec] | None = Field(default=None, min_length=1)
+    infer_fields: bool = Field(default=False, alias="inferFields")
     rules: list[QualityRule] = Field(default_factory=list)
     sheet: str | int | None = None
 
     @field_validator("fields")
     @classmethod
-    def _unique_fields(cls, values: list[FieldSpec]) -> list[FieldSpec]:
+    def _unique_fields(cls, values: list[FieldSpec] | None) -> list[FieldSpec] | None:
+        if values is None:
+            return values
         names = [value.name for value in values]
         if len(set(names)) != len(names):
             raise ValueError("field specs must be unique")
         return values
+
+    @model_validator(mode="after")
+    def _schema_mode(self) -> "QualityProfileParameters":
+        if (self.fields is None) != self.infer_fields:
+            raise ValueError("provide fields or explicitly enable inferFields, but not both")
+        return self
 
 
 class QualityCleanParameters(BaseModel):

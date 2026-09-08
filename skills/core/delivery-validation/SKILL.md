@@ -18,6 +18,8 @@ metadata:
 
 ## Validation Contract
 
+通过 worker_run 执行 `validation.verify`，capability 为 `validation`：inputs 仅传 delivery.package 返回的 `application/vnd.da.candidate-manifest+json` artifact，parameters 为 `{"planVersion":当前版本}`，outputDir 为 `output/acceptance`。验证阶段 runId 必须等于候选生产的 runId；验证通过后，delivery_publish 的 artifacts 为本次 delivery.package 返回的完整 artifact 清单，不只传验证文件，也不传手写路径。
+
 1. 读取 candidate manifest，重算每个文件 SHA-256/bytes，并绑定整个 manifest SHA-256。
 2. 根据 claim map 回到 source artifact 和 locator，按预先定义容差独立复算关键数值。
 3. 检查表格/图表/正文跨格式一致、单位/日期/样本量/舍入正确。

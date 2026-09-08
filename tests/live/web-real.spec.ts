@@ -101,7 +101,7 @@ const REQUIRED_LIVE_SKILLS = [
 function liveWorkflowPrompt(taskId: string, taskRoot: string): string {
   const invocations = REQUIRED_LIVE_SKILLS.map(name => `/${name}`).join(' ')
   return `${invocations}\n请把当前工作区当作唯一任务边界，完成归档项目的真实数据分析并发布最终交付。` +
-    `任务 ID 是 ${taskId}，taskRoot 是 ${taskRoot}。先读取 input/初始文件/聊天记录.txt 和 input/ 内的初始文件，恢复原始需求；` +
+    `任务 ID 是 ${taskId}，taskRoot 是 ${taskRoot}。先以该任务 input 的绝对路径发现实际文件名，读取聊天和初始文件，恢复原始需求；` +
     '不要读取工作区外内容，不联网，不向我追问可自行判断的细节。必须先用 workflow_plan 提交并等待批准，计划至少包含按顺序依赖的 ' +
     'quality.profile、statistics.descriptive、delivery.package、validation.verify、delivery.publish。' +
     '质量阶段先从实际表头构造字段定义；统计阶段选择真实数值字段；交付至少生成 docx。' +

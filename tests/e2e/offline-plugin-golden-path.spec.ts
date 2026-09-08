@@ -14,6 +14,7 @@ import { DATA_ANALYSIS_SYSTEM_PROMPT } from '../../packages/profile-data-analysi
 import { CapabilityRegistry, EventStore, compileOperationPlan, project, revisePlan, type CapabilityDescriptor, type RequirementSpec } from '../../packages/workflow-core/src/index.js'
 import { createTask } from '../../packages/workspace/src/scaffold.js'
 import { createFakeProfileContext } from '../../packages/profile-data-analysis/tests/offline-fixture.js'
+import { workflowEvidence } from '../../scripts/live-web.mjs'
 
 
 interface GoldenRequirement extends RequirementSpec {
@@ -75,7 +76,13 @@ function registeredTool(context: ReturnType<typeof createFakeProfileContext>, na
   if (definition === undefined || typeof definition.execute !== 'function') {
     throw new Error(`registered tool missing: ${name}`)
   }
-  return definition as unknown as ProjectToolDefinition
+  const execute = definition.execute as (args: unknown, execution: unknown) => Promise<unknown>
+  return {
+    ...definition,
+    execute: (args: unknown, signal: AbortSignal) => execute(args, {
+      name, arguments: args, agent: context.agent, callId: `golden-${name}`, signal,
+    }),
+  } as unknown as ProjectToolDefinition
 }
 
 
@@ -230,6 +237,11 @@ describe('offline DSH plugin golden path', () => {
     expect(replayed.map(item => item.type)).toContain('plan.revised')
     expect(project(replayed).planVersion).toBe(2)
     expect(project(replayed).stages[publishStage.id]?.status).toBe('completed')
+    await expect(workflowEvidence(requirement.taskId, created.taskRoot)).resolves.toMatchObject({
+      planApproved: true, planVersion: 2, validationPassed: true,
+      finalPublished: true, artifactHashesVerified: true,
+      completedOperations: expect.arrayContaining(['enterprise.kpi', 'delivery.package', 'validation.verify', 'delivery.publish']),
+    })
     await expect(stat(path.join(created.taskRoot, 'output', 'final', 'v001', 'report.docx'))).resolves.toMatchObject({ size: expect.any(Number) })
     expect(fetchSpy).not.toHaveBeenCalled()
     dispose()

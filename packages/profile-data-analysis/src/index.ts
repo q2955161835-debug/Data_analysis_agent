@@ -7,7 +7,7 @@ import {
   requireHarnessCapabilities,
 } from '@data-analysis-agent/harness-adapter'
 import { installWorkspaceHarnessPolicyPlugin, type RiskClass } from '@data-analysis-agent/policies'
-import { installSkillsRuntimePlugin } from '@data-analysis-agent/skills-runtime'
+import { CORE_SKILL_NAMES, installSkillsRuntimePlugin } from '@data-analysis-agent/skills-runtime'
 import { createSubprocessWorkerExecutor, installDataAnalysisTools } from '@data-analysis-agent/tools'
 import { EventStore, project, type WorkflowState } from '@data-analysis-agent/workflow-core'
 import { containedPath, validateTaskId } from '@data-analysis-agent/workspace'
@@ -114,7 +114,9 @@ export async function apply(context: unknown, configuration: unknown = {}): Prom
   const disposers: Disposer[] = []
   try {
     disposers.push(addPromptSection(context))
-    disposers.push(installWorkspaceHarnessPolicyPlugin(bridge, { taskRootFor, getState }))
+    disposers.push(installWorkspaceHarnessPolicyPlugin(bridge, {
+      workspaceRoot: runtime.workspaceRoot, readOnlySkillNames: CORE_SKILL_NAMES, taskRootFor, getState,
+    }))
     const installedSkills = installSkillsRuntimePlugin(bridge, {
       cwd: runtime.projectRoot,
       coreRoot: path.join(runtime.projectRoot, 'skills', 'core'),

@@ -1,3 +1,5 @@
+import type { AsyncLocalStorage } from 'node:async_hooks'
+
 export interface ProjectToolCall {
   toolName: string
   args: unknown
@@ -264,7 +266,7 @@ export function projectHarnessSchema(schema: object): object {
 }
 
 
-export function registerProjectTool(context: unknown, definition: ProjectToolDefinition): Disposer {
+export function registerProjectTool(context: unknown, definition: ProjectToolDefinition, executionScope?: AsyncLocalStorage<{ execution: unknown }>): Disposer {
   const tools = record(context)?.tools
   const register = functionAt(tools, 'register')
   return disposer(register({
@@ -275,7 +277,9 @@ export function registerProjectTool(context: unknown, definition: ProjectToolDef
       schema: projectHarnessSchema(definition.outputSchema),
       render: (_args: unknown, value: unknown) => [{ type: 'text', text: renderJson(value) }],
     },
-    execute: (args: unknown, execution: unknown) => definition.execute(args, executionSignal(execution)),
+    execute: (args: unknown, execution: unknown) => executionScope === undefined
+      ? definition.execute(args, executionSignal(execution))
+      : executionScope.run({ execution }, () => definition.execute(args, executionSignal(execution))),
   }))
 }
 

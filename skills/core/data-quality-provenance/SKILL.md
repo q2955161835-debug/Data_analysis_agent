@@ -20,7 +20,13 @@ metadata:
 
 为每个输入记录：来源/提供者、获取时间、原文件名、字节数、SHA-256、格式/编码、声明口径和敏感级别。`input` 中原始文件只读保留；不得覆盖、删改或把修正版冒充原始文件。
 
-## Quality Workflow
+## Worker Parameters
+
+`quality.profile` 只接收一份 CSV/XLSX input。未知实际列名时，计划批准后用 `parameters: {"inferFields": true}` 只读推断表头与类型，随后读取返回的 quality-report.json；推断不会修改数据，也不能证明与既有 schema 一致。已知字段时使用 `{"fields":[{"name":"实际列名","logical_type":"number","nullable":true}],"rules":[]}`，不能同时指定 inferFields 与 fields。XLSX 可用 `sheet` 指定名称或从 0 开始的索引。不要先猜字段名或使用 Shell 读 Excel。
+
+## Quality Steps
+
+Worker 的 capability 使用 `quality`，outputDir 必须在 `work/stages/` 下（如 `work/stages/<stageId>/runs/<runId>`）；质量报告固定名为 `quality-report.json`，mediaType 为 `application/vnd.da.quality-report+json`。阶段的 capability 不是 Skill 名称。
 
 1. Profile schema、字段类型、单位、主键/候选键、编码和行列数。
 2. 检查缺失、重复、范围、分布、格式、跨字段约束、异常值和口径冲突。

@@ -10,6 +10,7 @@ from pydantic import BaseModel, ValidationError
 from ...contracts import WorkerIssue, WorkerRequest, WorkerResponse
 from ...errors import WorkerFailure
 from ...io.artifacts import ArtifactIOError, read_tabular_artifact
+from ...io.schema_inference import infer_schema
 from ..artifact_bundle import artifact_record, publish_directory
 from .clean import apply_cleaning, frame_sha256
 from .contracts import QualityCleanParameters, QualityProfileParameters
@@ -27,12 +28,12 @@ def _parameters(model: type[BaseModel], request: WorkerRequest, code: str) -> Ba
         ) from exc
 
 
-def _input_frame(request: WorkerRequest, *, sheet: str | int | None):
+def _input_frame(request: WorkerRequest, *, sheet: str | int | None, preserve_text: bool = False):
     if len(request.inputs) != 1:
         raise WorkerFailure("QUALITY_INPUT_REQUIRED", "Quality operations require exactly one tabular input")
     task_root = Path(request.task_root).resolve(strict=True)
     try:
-        return read_tabular_artifact(task_root, request.inputs[0].path, sheet=sheet)
+        return read_tabular_artifact(task_root, request.inputs[0].path, sheet=sheet, preserve_text=preserve_text)
     except ArtifactIOError as exc:
         raise WorkerFailure(exc.code, "Quality input could not be loaded") from exc
 
@@ -72,9 +73,14 @@ def reconcile_cleaning_artifacts(
 def run_profile(request: WorkerRequest) -> WorkerResponse:
     parameters = _parameters(QualityProfileParameters, request, "QUALITY_PARAMETERS_INVALID")
     assert isinstance(parameters, QualityProfileParameters)
-    artifact = _input_frame(request, sheet=parameters.sheet)
+    artifact = _input_frame(request, sheet=parameters.sheet, preserve_text=parameters.infer_fields)
     try:
-        report = profile_quality(artifact.frame, parameters.fields, parameters.rules)
+        fields = infer_schema(artifact.frame, []) if parameters.infer_fields else parameters.fields
+        assert fields is not None
+        report = profile_quality(artifact.frame, fields, parameters.rules)
+        if parameters.infer_fields:
+            report["schemaSource"] = "inferred"
+            report["schemaDrift"]["baselineAvailable"] = False
     except ValueError as exc:
         code = str(exc).split(":", 1)[0]
         raise WorkerFailure(code, "Quality profile could not be evaluated") from exc
@@ -93,6 +99,8 @@ def run_profile(request: WorkerRequest) -> WorkerResponse:
     )
     violations = sum(int(item["violations"]["count"]) for item in report["rules"])  # type: ignore[index]
     warnings = []
+    if parameters.infer_fields:
+        warnings.append(WorkerIssue(code="QUALITY_SCHEMA_INFERRED", message="Field types were inferred from input; no declared schema baseline was supplied", retryable=False))
     if violations:
         warnings.append(
             WorkerIssue(

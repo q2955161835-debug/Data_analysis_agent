@@ -19,6 +19,8 @@ from .survey import descriptives, ols_regression
 
 
 def _finite(value: object) -> float | None:
+    if pd.isna(value):
+        return None
     converted = float(value)
     return converted if math.isfinite(converted) else None
 

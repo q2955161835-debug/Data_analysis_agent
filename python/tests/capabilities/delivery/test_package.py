@@ -134,6 +134,58 @@ def test_delivery_package_rejects_final_output_directory(tmp_path: Path) -> None
     assert not (tmp_path / "output" / "final").exists()
 
 
+def test_actual_descriptive_output_becomes_a_report_table(tmp_path: Path) -> None:
+    _write_inputs(tmp_path)
+    payload = _request(tmp_path).model_dump(by_alias=True)
+    payload.update(capability="statistics", operation="statistics.descriptive",
+                   inputs=[{"path": "input/metrics.csv", "mediaType": "text/csv"}],
+                   parameters={"fields": ["revenue"]}, outputDir="work/stages/statistics")
+    statistics = run(WorkerRequest.model_validate(payload))
+    assert statistics.status == "ok", statistics.error
+    artifact = statistics.artifacts[0]
+    source = {"path": artifact.path, "sha256": artifact.sha256, "mediaType": artifact.media_type}
+    payload.update(capability="delivery", operation="delivery.package", inputs=[source],
+                   outputDir="output/candidate/run-delivery", parameters={
+                       "title": "真实描述统计", "formats": ["docx"], "planVersion": 1,
+                       "sections": [{"kind": "table", "title": "收入摘要",
+                                     "sourceArtifacts": [artifact.path], "fields": ["field", "count", "mean"]}],
+                   })
+    delivery = run(WorkerRequest.model_validate(payload))
+    assert delivery.status == "ok", delivery.error
+    document = Document(tmp_path / "output/candidate/run-delivery/report.docx")
+    assert [cell.text for cell in document.tables[0].rows[0].cells] == ["field", "count", "mean"]
+    values = [cell.text for cell in document.tables[0].rows[1].cells]
+    assert values[0] == "revenue"
+    assert float(values[1]) == 3
+    assert abs(float(values[2].replace(",", "")) - (1200 + 1450 + 1710) / 3) < 0.01
+    manifest = json.loads((tmp_path / "output/candidate/run-delivery/manifest.json").read_text(encoding="utf-8"))
+    assert any(claim["locator"] == "/fields/0/mean" for claim in manifest["claimMap"])
+    manifest_artifact = next(item for item in delivery.artifacts if item.path.endswith("/manifest.json"))
+    payload.update(capability="validation", operation="validation.verify", outputDir="output/acceptance",
+                   parameters={"planVersion": 1}, inputs=[{
+                       "path": manifest_artifact.path, "sha256": manifest_artifact.sha256,
+                       "mediaType": manifest_artifact.media_type,
+                   }])
+    validation = run(WorkerRequest.model_validate(payload))
+    assert validation.status == "ok", validation.error
+    report = json.loads((tmp_path / "output/acceptance/validation.json").read_text(encoding="utf-8"))
+    assert report["status"] == "passed"
+
+
+def test_empty_narrative_is_rejected_before_creating_a_candidate(tmp_path: Path) -> None:
+    _write_inputs(tmp_path)
+    (tmp_path / "input/empty.json").write_text('{"fields": [], "warnings": []}', encoding="utf-8")
+    payload = _request(tmp_path).model_dump(by_alias=True)
+    payload.update(inputs=[{"path": "input/empty.json", "mediaType": "application/json"}], parameters={
+        "title": "不能只有标题", "formats": ["docx"], "planVersion": 1,
+        "sections": [{"kind": "narrative", "title": "结果", "sourceArtifacts": ["input/empty.json"]}],
+    })
+    response = run(WorkerRequest.model_validate(payload))
+    assert response.status == "error"
+    assert response.error is not None and response.error.code == "DELIVERY_NARRATIVE_EMPTY"
+    assert not (tmp_path / "output/candidate/run-delivery").exists()
+
+
 def test_delivery_package_rejects_section_sources_not_bound_as_inputs(tmp_path: Path) -> None:
     _write_inputs(tmp_path)
     request = _request(tmp_path)

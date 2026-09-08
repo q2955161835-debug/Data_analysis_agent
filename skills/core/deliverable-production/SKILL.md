@@ -14,7 +14,13 @@ metadata:
 
 ## Candidate-Only Boundary
 
-本 Skill 通过 `delivery.produce` 只生成 `output/candidate/<version>/`。不得写入 `output/final`，也不调用最终发布工具；验证通过仍需独立 delivery approval。
+本 Skill 通过 `worker_run` 的 `delivery.package` 只生成 `output/candidate/<runId>/`。不得写入 `output/final`，也不调用最终发布工具；验证通过仍需独立 delivery approval。
+
+## Worker Parameters
+
+Worker 的 capability 使用 `delivery`，outputDir 必须为 `output/candidate/<runId>`。对于描述统计，使用 `{"title":"分析报告","formats":["docx"],"planVersion":1,"sections":[{"kind":"table","title":"描述统计","sourceArtifacts":["work/实际统计结果路径.json"],"fields":["field","count","mean","std","min","max"]}]}`。sourceArtifacts 必须对应本次 inputs 中真实 artifact 的 path，保留其 sha256/mediaType；不要将正文、代码或虚构字段放入 parameters。narrative 仅能显示 JSON 顶层标量字段，不能显示嵌套统计列表，空 narrative 会被拒绝。所有数值必须来自输入 artifact。
+
+DOCX 固定名为 `report.docx`，候选清单为 `manifest.json`；不要按报告标题猜文件名。具体 path/hash/mediaType 使用 Worker 返回的 artifact。
 
 ## Input Contract
 

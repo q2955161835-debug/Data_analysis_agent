@@ -40,9 +40,10 @@ class _LoadedSource:
     payload: dict[str, object] | None
     units: dict[str, str]
     rows: int
+    row_pointer: str | None = None
 
 
-def _load_source(task_root: Path, relative_path: str, expected_sha256: str | None) -> _LoadedSource:
+def _load_source(task_root: Path, relative_path: str, expected_sha256: str | None, media_type: str | None) -> _LoadedSource:
     path = resolve_in_task(task_root, relative_path, must_exist=True)
     if not path.is_file():
         raise WorkerFailure("DELIVERY_SOURCE_FILE_REQUIRED", "Delivery sources must be files")
@@ -76,6 +77,10 @@ def _load_source(task_root: Path, relative_path: str, expected_sha256: str | Non
     units = {xml_safe(key): xml_safe(value) for key, value in raw_units.items()}
     frame = None
     raw_rows = payload.get("rows")
+    row_pointer = "/rows" if raw_rows is not None else None
+    if raw_rows is None and media_type == "application/vnd.da.statistics+json" and "fields" in payload:
+        raw_rows = payload["fields"]
+        row_pointer = "/fields"
     if raw_rows is not None:
         if not isinstance(raw_rows, list) or any(not isinstance(row, dict) for row in raw_rows):
             raise WorkerFailure("DELIVERY_SOURCE_ROWS_INVALID", "JSON rows must be a list of objects")
@@ -84,7 +89,7 @@ def _load_source(task_root: Path, relative_path: str, expected_sha256: str | Non
         task_root,
         build_provenance(path, task_root=task_root, source_uri=None, transformations=[]),
     )
-    return _LoadedSource(frame=frame, payload=payload, units=units, rows=0 if frame is None else len(frame))
+    return _LoadedSource(frame=frame, payload=payload, units=units, rows=0 if frame is None else len(frame), row_pointer=row_pointer)
 
 
 def _material(section: DeliverySection, sources: dict[str, _LoadedSource]) -> DeliveryMaterial:
@@ -121,6 +126,8 @@ def _material(section: DeliverySection, sources: dict[str, _LoadedSource]) -> De
                     details={"section": section.title, "field": field},
                 )
             narrative.append((field, match))
+        if not narrative:
+            raise WorkerFailure("DELIVERY_NARRATIVE_EMPTY", "A narrative section requires scalar source fields; use a table for row-based statistics")
     else:
         if frame.empty:
             raise WorkerFailure(
@@ -177,7 +184,20 @@ def _claim_map(
                     "sourceSha256": source_hash, "locator": f"/{token}", "value": value,
                     "renderedLocations": rendered_locations,
                 })
-        if source.frame is not None:
+        if source.frame is not None and source.row_pointer is not None and source.payload is not None:
+            source_rows = source.payload[source.row_pointer.removeprefix("/")]
+            for index, row in enumerate(source_rows):
+                for field, value in sorted(row.items()):
+                    if value is not None and not isinstance(value, (str, int, float, bool)):
+                        continue
+                    token = str(field).replace("~", "~0").replace("/", "~1")
+                    locator = f"{source.row_pointer}/{index}/{token}"
+                    claims.append({
+                        "claimId": f"{source_path}:{locator}", "sourceArtifact": source_path,
+                        "sourceSha256": source_hash, "locator": locator, "value": value,
+                        "renderedLocations": rendered_locations,
+                    })
+        elif source.frame is not None:
             claims.append({
                 "claimId": f"{source_path}:sample-size", "sourceArtifact": source_path,
                 "sourceSha256": source_hash, "locator": "csv:count", "value": len(source.frame),
@@ -218,7 +238,7 @@ def build_delivery(request: WorkerRequest, spec: DeliverySpec) -> WorkerResponse
             details={"paths": undeclared},
         )
     loaded = {
-        path: _load_source(task_root, path, inputs[path].sha256)
+        path: _load_source(task_root, path, inputs[path].sha256, inputs[path].media_type)
         for path in referenced
     }
     materials = [_material(section, loaded) for section in spec.sections]

@@ -19,7 +19,7 @@ class TabularInputError(ValueError):
         super().__init__(f"{code}: {message}")
 
 
-def load_dataframe(path: Path, *, sheet: str | int | None = None) -> pd.DataFrame:
+def load_dataframe(path: Path, *, sheet: str | int | None = None, preserve_text: bool = False) -> pd.DataFrame:
     """Read a bounded CSV/XLSX file after format-specific preflight checks."""
     suffix = path.suffix.lower()
     if suffix not in SUPPORTED_SUFFIXES:
@@ -33,7 +33,7 @@ def load_dataframe(path: Path, *, sheet: str | int | None = None) -> pd.DataFram
     try:
         if suffix == ".xlsx":
             preflight_xlsx(source, max_uncompressed_bytes=MAX_XLSX_UNCOMPRESSED_BYTES)
-            return pd.read_excel(BytesIO(source), engine="openpyxl", sheet_name=0 if sheet is None else sheet)
+            return pd.read_excel(BytesIO(source), engine="openpyxl", sheet_name=0 if sheet is None else sheet, dtype=object if preserve_text else None)
         if sheet is not None:
             raise TabularInputError("TABULAR_SHEET_UNSUPPORTED", "CSV inputs do not have worksheets")
         try:

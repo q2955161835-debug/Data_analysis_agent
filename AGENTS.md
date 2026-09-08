@@ -36,6 +36,7 @@
 - Python 请求分派：`python/da_worker/runner.py`
 - 开发启动：`scripts/dev.ps1`、`scripts/dev.sh`
 - 环境与兼容诊断：`scripts/doctor.mjs`、`scripts/compat-matrix.mjs`
+- Web 联调使用 Codex 内置浏览器：`scripts/live-web.mjs --browser codex`，驱动协议位于 `scripts/live-web-codex.mjs`，具体命令及验证边界见 README。
 
 主数据流：RequirementSpec → operation/capability 路由 → 版本化 WorkflowPlan → 用户批准 → stage/run → Skill 激活 → 受策略约束的 Harness Tool → Python Worker artifact → 追加式 WorkflowEvent → 独立 validation → 精确 delivery approval → 原子发布 final。
 

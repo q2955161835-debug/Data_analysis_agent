@@ -1,3 +1,5 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
+
 import {
   detectHarnessCapabilities,
   type HarnessCapabilities,
@@ -46,16 +48,17 @@ export interface HarnessBridge {
 
 
 export function createHarnessBridge(context: unknown): HarnessBridge {
+  const executionScope = new AsyncLocalStorage<{ execution: unknown }>()
   return {
     capabilities: detectHarnessCapabilities(context),
-    registerTool: definition => registerProjectTool(context, definition),
+    registerTool: definition => registerProjectTool(context, definition, executionScope),
     addMonotonicToolGuard: guard => registerMonotonicGuard(context, guard),
     addToolPolicy: policy => registerToolPolicy(context, policy),
     observeToolResult: listener => observeProjectToolResult(context, listener),
     observeSessionEvent: listener => observeSessionEvents(context, listener),
     listSkills: cwd => listHarnessSkills(context, cwd),
     loadSkill: (name, cwd) => loadHarnessSkill(context, name, cwd),
-    requestApproval: request => requestHarnessApproval(context, request),
+    requestApproval: request => requestHarnessApproval(context, request, executionScope.getStore()),
     forkSession: (source, boundary, child) => forkHarnessSession(context, source, boundary, child),
     recoverSession: sessionId => recoverHarnessSession(context, sessionId),
   }
