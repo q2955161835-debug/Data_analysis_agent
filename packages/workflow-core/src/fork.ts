@@ -24,6 +24,8 @@ export interface ForkWorkflowOptions {
   sourceTaskId: string
   sourceSessionId: string
   boundaryEventId: string
+  /** Harness session event id or sequence; independent of the workflow event id. */
+  sessionBoundaryEventId: string
   childTaskId: string
   readonlyEvidence?: ArtifactRef[]
   createSessionId?(): string
@@ -122,8 +124,7 @@ async function verifyReadonlyEvidence(
   boundaryEventId: string,
   plans: readonly WorkflowPlan[],
   evidence: ArtifactRef[],
-): Promise<void> {
-  if (evidence.length === 0) return
+): Promise<WorkflowPlan[]> {
   const events = []
   for await (const event of new EventStore(sourceTaskRoot).read(sourceTaskId)) events.push(event)
   const boundaryIndex = events.findIndex(event => event.eventId === boundaryEventId)
@@ -163,6 +164,7 @@ async function verifyReadonlyEvidence(
       })
     }
   }
+  return plans.filter(candidate => candidate.planVersion <= state.planVersion)
 }
 
 
@@ -198,6 +200,7 @@ export async function forkWorkflow(options: ForkWorkflowOptions): Promise<ForkWo
   }
   safeGeneratedId(options.sourceSessionId, 'sourceSessionId')
   safeGeneratedId(options.boundaryEventId, 'boundaryEventId')
+  safeGeneratedId(options.sessionBoundaryEventId, 'sessionBoundaryEventId')
   const childSessionId = options.createSessionId?.() ?? `session-${randomUUID()}`
   const eventId = options.createEventId?.() ?? `fork-${randomUUID()}`
   safeGeneratedId(childSessionId, 'childSessionId')
@@ -210,7 +213,7 @@ export async function forkWorkflow(options: ForkWorkflowOptions): Promise<ForkWo
   const history = await new PlanStore(sourceTaskRoot).history(options.sourceTaskId)
   if (history.length === 0) workflowError('FORK_PLAN_HISTORY_REQUIRED', 'source task has no plan history')
   const requestedEvidence = options.readonlyEvidence ?? []
-  await verifyReadonlyEvidence(
+  const boundaryHistory = await verifyReadonlyEvidence(
     sourceTaskRoot,
     options.sourceTaskId,
     options.boundaryEventId,
@@ -235,7 +238,7 @@ export async function forkWorkflow(options: ForkWorkflowOptions): Promise<ForkWo
       requestedEvidence,
     )
 
-    const childPlans = history.map(plan => childPlan(plan, options.childTaskId))
+    const childPlans = boundaryHistory.map(plan => childPlan(plan, options.childTaskId))
     const childPlanStore = new PlanStore(childTaskRoot)
     for (const plan of childPlans) {
       await childPlanStore.append(plan, `Forked from ${options.sourceTaskId} plan v${plan.planVersion}`)
@@ -247,12 +250,17 @@ export async function forkWorkflow(options: ForkWorkflowOptions): Promise<ForkWo
       runId: `fork-${childSessionId}`,
       type: 'plan.proposed',
       occurredAt: options.now?.() ?? new Date().toISOString(),
-      payload: { plan: childPlans.at(-1)! },
+      payload: { plan: childPlans.at(-1)!, fork: {
+        sourceTaskId: options.sourceTaskId,
+        sourceSessionId: options.sourceSessionId,
+        boundaryEventId: options.boundaryEventId,
+        sessionBoundaryEventId: options.sessionBoundaryEventId,
+      } },
     }
     await new EventStore(childTaskRoot).append(proposed)
     await options.bridge.forkSession(
       options.sourceSessionId,
-      options.boundaryEventId,
+      options.sessionBoundaryEventId,
       childSessionId,
     )
     return { childSessionId, childTaskId: options.childTaskId, childTaskRoot, readonlyEvidence }

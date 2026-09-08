@@ -211,13 +211,14 @@ export function project(eventValues: Iterable<WorkflowEvent>): WorkflowState {
         }
         const retryStageIds = record(event.payload).retryStageIds
         if (retryStageIds !== undefined) {
-          if (!Array.isArray(retryStageIds) || !retryStageIds.every(value => typeof value === 'string')) {
-            workflowError('EVENT_PAYLOAD_INVALID', 'plan.revised retryStageIds must be a string array')
+          if (!Array.isArray(retryStageIds) || !retryStageIds.every(value => typeof value === 'string')
+            || new Set(retryStageIds).size !== retryStageIds.length) {
+            workflowError('EVENT_PAYLOAD_INVALID', 'plan.revised retryStageIds must be a unique string array')
           }
           for (const stageId of retryStageIds) {
             const stage = state.stages[stageId]
             if (stage === undefined) workflowError('EVENT_STAGE_UNKNOWN', 'replan retry references an unknown stage')
-            assertStatus(event, stage, ['failed', 'blocked'])
+            assertStatus(event, stage, ['failed', 'blocked', 'cancelled'])
             state.stages[stageId] = {
               status: 'pending',
               attempts: stage.attempts,

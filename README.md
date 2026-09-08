@@ -157,6 +157,8 @@ corepack pnpm test:live:recovery
 
 该命令当前仍是未完成的恢复门禁，返回 `LIVE_RECOVERY_PROFILE_COMPOSITION_BLOCKED`；该旧错误码不能证明当前 Web Profile 仍有 composition 故障。只有补齐实际 Harness 中断、恢复与分叉并取得真实证据后，才可形成恢复验收结论。
 
+失败、阻塞或取消的阶段可通过 `workflow_plan` 提出重试：提交 `planVersion + 1` 的计划并显式列出 `retryStageIds`，等待新版计划批准，再使用新的 `runId` 和独立运行输出目录。旧运行、计划和产物保留。`forkWorkflow` 的 `boundaryEventId` 对应工作流事件，`sessionBoundaryEventId` 对应 Harness 会话事件编号或序号；两者必须分别提供，子任务仅继承该工作流边界以前的计划，不继承审批和父任务输出。
+
 ## 目录结构
 
 ```text

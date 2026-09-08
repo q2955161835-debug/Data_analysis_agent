@@ -43,11 +43,9 @@ async function recordCompletedQualityEvidence(
   evidencePath = qualityEvidencePath,
   contents = qualityEvidenceContents,
 ): Promise<void> {
-  const plan = (await new PlanStore(taskRoot).history(sourceTaskId)).at(-1)!
   const store = new EventStore(taskRoot)
   const digest = sha256(contents)
   for (const value of [
-    event('quality-plan', 'plan.proposed', { plan }, 'plan-1'),
     event('quality-plan-approved', 'plan.approved', { requestId: 'plan-approval', actor: 'test' }, 'plan-1'),
     event('quality-started', 'stage.started', {}, 'quality-1', 'S001-quality'),
     event('quality-artifact', 'artifact.published', { artifact: {
@@ -77,6 +75,7 @@ beforeEach(async () => {
     }],
   }
   await new PlanStore(source.taskRoot).append(plan, 'initial')
+  await new EventStore(source.taskRoot).append(event('quality-plan', 'plan.proposed', { plan }, 'plan-1'))
 })
 afterEach(async () => rm(workspaceRoot, { recursive: true, force: true }))
 
@@ -86,7 +85,7 @@ describe('workflow fork integration', () => {
     const context = createFakeContext()
     const result = await forkWorkflow({
       bridge: createHarnessBridge(context), workspaceRoot, sourceTaskId,
-      sourceSessionId: 'source', boundaryEventId: 'evt-7', childTaskId,
+      sourceSessionId: 'source', boundaryEventId: 'quality-plan', sessionBoundaryEventId: 'evt-7', childTaskId,
       createSessionId: () => 'child', createEventId: () => 'fork-proposed',
       now: () => '2026-08-16T03:00:00.000Z',
     })
@@ -103,11 +102,11 @@ describe('workflow fork integration', () => {
     const context = createFakeContext()
     const sourceTaskRoot = path.join(workspaceRoot, 'tasks', sourceTaskId)
     await recordCompletedQualityEvidence(sourceTaskRoot)
-    context.sessions.source.events.push({ seq: 8, data: { eventId: 'quality-complete' } })
+    context.sessions.source.events.push({ seq: 8, data: { eventId: 'harness-turn-complete' } })
     const digest = sha256(qualityEvidenceContents)
     const result = await forkWorkflow({
       bridge: createHarnessBridge(context), workspaceRoot, sourceTaskId,
-      sourceSessionId: 'source', boundaryEventId: 'quality-complete', childTaskId,
+      sourceSessionId: 'source', boundaryEventId: 'quality-complete', sessionBoundaryEventId: 'harness-turn-complete', childTaskId,
       createSessionId: () => 'child', createEventId: () => 'fork-proposed',
       readonlyEvidence: [{
         path: qualityEvidencePath, sha256: digest, mediaType: 'application/json',
@@ -117,6 +116,7 @@ describe('workflow fork integration', () => {
     expect(result.readonlyEvidence).toEqual([{
       path: 'input/evidence/001.json', sha256: digest, mediaType: 'application/json',
     }])
+    expect(context.sessions.forks).toEqual([['source', 8, 'child']])
     const evidence = path.join(result.childTaskRoot, 'input', 'evidence', '001.json')
     await expect(readFile(evidence, 'utf8')).resolves.toBe('{"complete":true}\n')
     expect((await stat(evidence)).mode & 0o222).toBe(0)
@@ -134,7 +134,7 @@ describe('workflow fork integration', () => {
 
     await expect(forkWorkflow({
       bridge: createHarnessBridge(context), workspaceRoot, sourceTaskId,
-      sourceSessionId: 'source', boundaryEventId: 'evt-7', childTaskId,
+      sourceSessionId: 'source', boundaryEventId: 'evt-7', sessionBoundaryEventId: '7', childTaskId,
       readonlyEvidence: [{ path: qualityEvidencePath, sha256: sha256(qualityEvidenceContents), mediaType: 'application/json' }],
     })).rejects.toMatchObject({ code: 'FORK_EVIDENCE_BOUNDARY_INVALID' })
   })
@@ -148,7 +148,7 @@ describe('workflow fork integration', () => {
     await writeFile(path.join(sourceTaskRoot, ...qualityEvidencePath.split('/')), '{"complete":false}\n', 'utf8')
     await expect(forkWorkflow({
       bridge: createHarnessBridge(context), workspaceRoot, sourceTaskId,
-      sourceSessionId: 'source', boundaryEventId: 'quality-complete', childTaskId,
+      sourceSessionId: 'source', boundaryEventId: 'quality-complete', sessionBoundaryEventId: '8', childTaskId,
       readonlyEvidence: [{ path: qualityEvidencePath, sha256: sha256(qualityEvidenceContents), mediaType: 'application/json' }],
     })).rejects.toMatchObject({ code: 'FORK_EVIDENCE_DIGEST_MISMATCH' })
   })
@@ -164,7 +164,7 @@ describe('workflow fork integration', () => {
 
     await expect(forkWorkflow({
       bridge: createHarnessBridge(context), workspaceRoot, sourceTaskId,
-      sourceSessionId: 'source', boundaryEventId: 'quality-complete', childTaskId,
+      sourceSessionId: 'source', boundaryEventId: 'quality-complete', sessionBoundaryEventId: '8', childTaskId,
       readonlyEvidence: [{ path: forbiddenPath, sha256: sha256(contents), mediaType: 'application/json' }],
     })).rejects.toMatchObject({ code: 'FORK_EVIDENCE_BOUNDARY_INVALID' })
   })

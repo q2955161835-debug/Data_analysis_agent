@@ -51,6 +51,13 @@ beforeEach(async () => {
       },
     ],
   }, 'source plan revision')
+  const history = await store.history(sourceTaskId)
+  await new EventStore(source.taskRoot).appendBatch([
+    { schemaVersion: '1.0', taskId: sourceTaskId, runId: 'plan', eventId: 'workflow-1',
+      type: 'plan.proposed', occurredAt: '2026-08-16T01:00:00.000Z', payload: { plan: history[0] } },
+    { schemaVersion: '1.0', taskId: sourceTaskId, runId: 'plan', eventId: 'workflow-2',
+      type: 'plan.revised', occurredAt: '2026-08-16T02:00:00.000Z', payload: { plan: history[1] } },
+  ], { validateProjection: true })
 })
 afterEach(async () => rm(workspaceRoot, { recursive: true, force: true }))
 
@@ -65,7 +72,7 @@ describe('forkWorkflow', () => {
     const harness = bridge()
     const result = await forkWorkflow({
       bridge: harness, workspaceRoot, sourceTaskId, sourceSessionId: 'source-session',
-      boundaryEventId: 'evt-7', childTaskId, createSessionId: () => 'child-session',
+      boundaryEventId: 'workflow-2', sessionBoundaryEventId: 'evt-7', childTaskId, createSessionId: () => 'child-session',
       now: () => '2026-08-16T02:00:00.000Z', createEventId: () => 'fork-event-1',
     })
 
@@ -89,8 +96,21 @@ describe('forkWorkflow', () => {
     const harness = bridge(vi.fn(async () => { throw Object.assign(new Error('unsupported'), { code: 'HARNESS_SESSION_FORK_UNSUPPORTED' }) }))
     await expect(forkWorkflow({
       bridge: harness, workspaceRoot, sourceTaskId, sourceSessionId: 'source-session',
-      boundaryEventId: 'evt-7', childTaskId, createSessionId: () => 'child-session',
+      boundaryEventId: 'workflow-2', sessionBoundaryEventId: 'evt-7', childTaskId, createSessionId: () => 'child-session',
     })).rejects.toMatchObject({ code: 'HARNESS_SESSION_FORK_UNSUPPORTED' })
     await expect(stat(path.join(workspaceRoot, 'tasks', childTaskId))).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
+  test('does not inherit a plan revision written after the chosen workflow boundary', async () => {
+    const harness = bridge()
+    const result = await forkWorkflow({
+      bridge: harness, workspaceRoot, sourceTaskId, sourceSessionId: 'source-session',
+      boundaryEventId: 'workflow-1', sessionBoundaryEventId: '7', childTaskId,
+    })
+    const history = await new PlanStore(result.childTaskRoot).history(childTaskId)
+    expect(history).toHaveLength(1)
+    expect(history[0]?.stages).toHaveLength(1)
+    expect(harness.forkSession).toHaveBeenCalledWith('source-session', '7', result.childSessionId)
+    expect(await new PlanStore(path.join(workspaceRoot, 'tasks', sourceTaskId)).history(sourceTaskId)).toHaveLength(2)
   })
 })
