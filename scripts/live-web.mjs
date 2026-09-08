@@ -7,6 +7,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { inflateRawSync } from 'node:zlib'
 
 import { compatibilityChildEnvironment } from './compat-environment.mjs'
+import { assertWebRunCleanup, createWebRunFinalizer, safeWebRunLimits } from './live-web-cleanup.mjs'
 import { classifyNewSessionOwnership, cleanupOwnedSessions, readOwnedSessions, snapshotSessionPaths } from './live-headless.mjs'
 
 
@@ -949,7 +950,10 @@ export async function prepareBlindTask(runRoot, stagedRoot, deadline) {
   })
   assertSourceBudget(deadline)
   await copyInputIntoTask(sourceRoot, taskRoot, deadline)
-  const contextRoot = path.join(taskRoot, 'context')
+  // Chat/request files are original inputs too. Keep them inside the same
+  // read-only task boundary exposed to the model, without replacing input data.
+  const contextRoot = path.join(taskRoot, 'input', 'context')
+  if (existsSync(contextRoot)) fail('LIVE_WEB_CONTEXT_COLLISION')
   await mkdir(contextRoot)
   for (const entry of scope) {
     if (entry === 'input') continue
@@ -1175,6 +1179,14 @@ async function main() {
   let sessionsBefore = new Set()
   let sessionStartedAt = startedAt
   let sessionSnapshotTaken = false
+  const finalize = createWebRunFinalizer({
+    stopRuntime: async () => { if (web !== undefined) await stopOwnedProcess(web.child) },
+    cleanupSessions: () => sessionSnapshotTaken && task !== undefined
+      ? cleanupWebSessions(sessionsBefore, path.join(dshHome, 'sessions'), task.workspaceRoot, sessionStartedAt)
+      : Promise.resolve({ outcome: 'not-required', artifacts: 0 }),
+    removeData: () => removeRunData(runRoot),
+    removeProfile: () => cleanupOwnedLiveWebResources(undefined, profileDir),
+  })
   try {
     await mkdir(path.dirname(runRoot), { recursive: true })
     await mkdir(runRoot, { recursive: false })
@@ -1253,18 +1265,16 @@ async function main() {
         sourceUnchanged: true,
       }
       assertRealWorkflowEvidence(evidence, doctorModel)
-      const sessionCleanup = await cleanupWebSessions(
-        sessionsBefore, path.join(dshHome, 'sessions'), task.workspaceRoot, sessionStartedAt,
-      )
-      if (sessionCleanup.outcome !== 'removed') fail('LIVE_WEB_SESSION_CLEANUP_BLOCKED')
+      const cleanup = await finalize()
+      assertWebRunCleanup(cleanup)
+      if (cleanup.sessionCleanup.outcome !== 'removed') fail('LIVE_WEB_SESSION_CLEANUP_BLOCKED')
       const report = {
         schemaVersion: '1.0', outcome: 'passed', profile: PROFILE_NAME,
-        model: `deepseek-official/${doctorModel}`, limits: options,
+        model: `deepseek-official/${doctorModel}`, limits: safeWebRunLimits(options),
         durationMs: Date.now() - startedAt, ...evidence,
-        sessionCleanup,
+        ...cleanup,
       }
       await writeSafeReport(runRoot, report)
-      await removeRunData(runRoot)
       process.stdout.write(`${JSON.stringify(report)}\n`)
       return
     }
@@ -1272,11 +1282,9 @@ async function main() {
       sessionsBefore, path.join(dshHome, 'sessions'), task.workspaceRoot, sessionStartedAt, Date.now(),
     ).catch(() => fail('LIVE_WEB_SESSION_EVIDENCE_MISSING'))
     if (surfaceSessions.length < 1) fail('LIVE_WEB_SESSION_EVIDENCE_MISSING')
-    const surfaceCleanup = await cleanupWebSessions(
-      sessionsBefore, path.join(dshHome, 'sessions'), task.workspaceRoot, sessionStartedAt,
-    )
-    if (surfaceCleanup.outcome !== 'removed' || surfaceCleanup.artifacts < 1) fail('LIVE_WEB_SESSION_CLEANUP_BLOCKED')
-    await removeRunData(runRoot)
+    const cleanup = await finalize()
+    assertWebRunCleanup(cleanup)
+    if (cleanup.sessionCleanup.outcome !== 'removed' || cleanup.sessionCleanup.artifacts < 1) fail('LIVE_WEB_SESSION_CLEANUP_BLOCKED')
     await rm(runRoot, { recursive: true, force: true })
     process.stdout.write('LIVE_WEB_SURFACE_SMOKE_PASSED\n')
   } catch (error) {
@@ -1292,27 +1300,24 @@ async function main() {
           sessionsBefore, path.join(dshHome, 'sessions'), task.workspaceRoot, sessionStartedAt, Date.now(),
         ).then(sessions => sessions.map(session => safeWebSessionEvidence(session.summary))).catch(() => undefined)
         : undefined
-      const sessionCleanup = sessionSnapshotTaken && task !== undefined
-        ? await cleanupWebSessions(sessionsBefore, path.join(dshHome, 'sessions'), task.workspaceRoot, sessionStartedAt)
-        : sessionCleanupBlocked()
-      await removeRunData(runRoot).catch(() => {})
+      const cleanup = await finalize()
       await writeSafeReport(runRoot, {
         schemaVersion: '1.0',
         outcome: 'failed',
         model: options.model,
-        limits: { maxModelCalls: options.maxModelCalls, maxTokens: options.maxTokens, timeoutMs: options.timeoutMs },
+        limits: safeWebRunLimits(options),
         durationMs: Date.now() - startedAt,
         phase,
         failureCode: stableLiveWebFailureCode(error),
         ...(uiCheckpoint === undefined ? {} : { uiCheckpoint }),
         ...(sessionOwnership === undefined ? {} : { sessionOwnership }),
         ...(failureSessions === undefined ? {} : { failureSessions }),
-        sessionCleanup,
+        ...cleanup,
       }).catch(() => {})
     }
     throw error
   } finally {
-    await cleanupOwnedLiveWebResources(web, profileDir)
+    await finalize()
   }
 }
 

@@ -21,6 +21,16 @@ test('reads and discovers actual inputs before a workflow plan exists without in
   expect(evaluateNativeTaskRead({ toolName: 'glob', taskId: '', args: { path: input, pattern: '**/*' } }, workspace)).toEqual({ kind: 'allow' })
 })
 
+test('reads current task requirement documents while retaining task and link boundaries', async () => {
+  const { workspace, input } = await fixture()
+  const documents = path.join(input, '..', 'doc')
+  await mkdir(documents)
+  await writeFile(path.join(documents, 'requirements.md'), 'Task requirements')
+  expect(evaluateNativeTaskRead({ toolName: 'read', taskId: '', args: { file_path: path.join(documents, 'requirements.md') } }, workspace)).toEqual({ kind: 'allow' })
+  await symlink(input, path.join(documents, 'linked'), process.platform === 'win32' ? 'junction' : 'dir')
+  expect(evaluateNativeTaskRead({ toolName: 'read', taskId: '', args: { file_path: path.join(documents, 'linked/request.txt') } }, workspace)?.kind).toBe('deny')
+})
+
 test('rejects unbound relative paths, workspace-wide searches, traversal and conflicting task identities', async () => {
   const { workspace, input } = await fixture()
   const call = { toolName: 'glob', taskId: '', args: { path: input, pattern: '**/*' } }

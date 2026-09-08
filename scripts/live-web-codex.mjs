@@ -22,7 +22,7 @@ export async function runCodexBrowser({ url, task, options, runRoot, deadline, s
   process.stdout.write(`LIVE_WEB_CODEX_READY ${JSON.stringify(connection)}\n`)
   while (Date.now() < deadline) {
     let value
-    try { value = JSON.parse(await readFile(evidenceFile, 'utf8')) } catch (error) {
+    try { value = JSON.parse((await readFile(evidenceFile, 'utf8')).replace(/^\uFEFF/u, '')) } catch (error) {
       if (error?.code !== 'ENOENT' && !(error instanceof SyntaxError)) throw new Error('LIVE_WEB_UI_EVIDENCE_INVALID')
     }
     if (value?.complete === true) {

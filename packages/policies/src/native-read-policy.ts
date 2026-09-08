@@ -25,7 +25,7 @@ export function evaluateNativeTaskRead(call: ProjectToolCall, workspaceRoot?: st
   const parts = path.relative(tasksRoot, absolute).split(path.sep)
   const taskId = parts[0] ?? ''
   if (!inside(tasksRoot, absolute) || !/^\d{8}-[\p{L}\p{N}]+(?:-[\p{L}\p{N}]+)*$/u.test(taskId)
-    || parts.length < 2 || !['input', 'work', 'output'].includes(parts[1] ?? '')) return deny('POLICY_PATH_ESCAPE')
+    || parts.length < 2 || !['input', 'doc', 'work', 'output'].includes(parts[1] ?? '')) return deny('POLICY_PATH_ESCAPE')
   if (call.taskId !== '' && call.taskId !== taskId) return deny('POLICY_TASK_ID_CHANGED')
   if (call.toolName === 'glob') {
     const pattern = args?.pattern

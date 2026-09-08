@@ -388,11 +388,11 @@ test.describe('live Web runner safety boundary', () => {
     const task = await prepareBlindTask(runRoot, blindRoot, createLiveWebDeadline(Date.now(), 60_000))
 
     await expect(readFile(path.join(task.taskRoot, 'input', 'source.csv'), 'utf8')).resolves.toBe('value\n2\n')
-    await expect(readFile(path.join(task.taskRoot, 'context', 'chat.md'), 'utf8')).resolves.toBe('Analyse the source data.')
-    await expect(readFile(path.join(task.taskRoot, 'context', 'request.txt'), 'utf8')).resolves.toBe('Prepare a concise report.')
-    await expect(access(path.join(task.taskRoot, 'context', 'work', 'prior-output.md'))).rejects.toBeDefined()
-    await expect(access(path.join(task.taskRoot, 'context', 'task.json'))).rejects.toBeDefined()
-    await expect(access(path.join(task.taskRoot, 'context', 'metadata.json'))).rejects.toBeDefined()
+    await expect(readFile(path.join(task.taskRoot, 'input', 'context', 'chat.md'), 'utf8')).resolves.toBe('Analyse the source data.')
+    await expect(readFile(path.join(task.taskRoot, 'input', 'context', 'request.txt'), 'utf8')).resolves.toBe('Prepare a concise report.')
+    await expect(access(path.join(task.taskRoot, 'input', 'context', 'work', 'prior-output.md'))).rejects.toBeDefined()
+    await expect(access(path.join(task.taskRoot, 'input', 'context', 'task.json'))).rejects.toBeDefined()
+    await expect(access(path.join(task.taskRoot, 'input', 'context', 'metadata.json'))).rejects.toBeDefined()
   })
 
   test('applies the shared deadline before source walking, Office inspection, and blind copying', async () => {

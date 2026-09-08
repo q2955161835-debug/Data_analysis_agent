@@ -132,7 +132,9 @@ corepack pnpm test:live:headless
 
 使用 Codex 内置浏览器验证时，在上述 Web 命令后添加 `--browser codex`。runner 输出本次 loopback 地址与 `browser-connection.json` 位置后等待实际 UI 操作；回执绑定本次 runId。内置浏览器模式默认总时限 30 分钟，模型调用与单步 token 上限仍为 16/2048。工作区选择、发送、逐项审批和刷新由内置浏览器执行，runner 另行核对官方 session 和交付物，单有回执不能通过真实验收。`--surface-smoke --browser codex --model deepseek-v4-flash` 仅验证零模型页面。
 
-隔离 Web Profile 的全部 Harness 传递依赖从项目 `pnpm-lock.yaml` 锁定；安装优先使用缓存，缺失时从 npm 公共 registry 获取所需包。凭据不进入包管理子进程；pnpm 共享缓存位置以 `corepack pnpm store path` 回读为准。内置 `read/glob/grep` 只允许显式指向任务 `input/work/output` 内的绝对路径，读取输入不依赖尚未创建的工作流计划，Shell 和写操作继续受原门禁约束。
+隔离 Web Profile 的全部 Harness 传递依赖从项目 `pnpm-lock.yaml` 锁定；安装优先使用缓存，缺失时从 npm 公共 registry 获取所需包。凭据不进入包管理子进程；pnpm 共享缓存位置以 `corepack pnpm store path` 回读为准。内置 `read/glob/grep` 只允许显式指向任务 `input/doc/work/output` 内的绝对路径，读取输入不依赖尚未创建的工作流计划，Shell 和写操作继续受原门禁约束。盲副本的原始聊天与请求材料放入只读 `input/context`，避免需求文件落在可读范围外；若该路径已被原始输入占用则明确拒绝覆盖。
+
+Web 收尾先等待自有运行进程退出，再分别清理本轮 session、任务数据和 Profile。安全报告记录每项清理结果；任何失败都不能记为运行通过，也不会输出私有归档路径。Codex 回执兼容 UTF-8 BOM，仍须匹配本次 runId。
 
 小型全流程夹具位于 `tests/fixtures/live/web-workflow-smoke`，只有合成 CSV 与需求文本。已授权真实测试后，可先用它验证真实模型的五阶段交付链，再进行真实归档盲评：
 

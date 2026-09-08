@@ -52,7 +52,7 @@ test('waiting for the UI times out and writes a connection for exactly this task
 test('an explicit abort stops an owned run without claiming UI completion', async () => {
   const runRoot = await mkdtemp(path.join(os.tmpdir(), 'da-codex-web-'))
   roots.push(runRoot)
-  await writeFile(path.join(runRoot, 'ui-evidence.json'), JSON.stringify({ runId: path.basename(runRoot), abort: true }))
+  await writeFile(path.join(runRoot, 'ui-evidence.json'), '\uFEFF' + JSON.stringify({ runId: path.basename(runRoot), abort: true }))
   await expect(runCodexBrowser({ url: 'http://127.0.0.1:1234', task: {}, options: { surfaceSmoke: true },
     runRoot, deadline: Date.now() + 1000, sessionsRoot: '', sessionStartedAt: Date.now(),
   })).rejects.toThrow('LIVE_WEB_CODEX_ABORTED')
