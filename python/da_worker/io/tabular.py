@@ -6,6 +6,7 @@ from pathlib import Path
 import pandas as pd
 
 from ..security.xlsx_preflight import XlsxPreflightError, preflight_xlsx
+from ..security.hashing import sha256_bytes
 
 
 MAX_SOURCE_BYTES = 50 * 1024 * 1024
@@ -19,14 +20,32 @@ class TabularInputError(ValueError):
         super().__init__(f"{code}: {message}")
 
 
-def load_dataframe(path: Path, *, sheet: str | int | None = None, preserve_text: bool = False) -> pd.DataFrame:
-    """Read a bounded CSV/XLSX file after format-specific preflight checks."""
-    suffix = path.suffix.lower()
-    if suffix not in SUPPORTED_SUFFIXES:
-        raise TabularInputError("TABULAR_FORMAT_UNSUPPORTED", "only CSV and XLSX inputs are supported")
+def read_source_bytes(path: Path, *, expected_sha256: str | None = None) -> bytes:
+    """Read and verify one bounded byte snapshot before any parser sees it."""
     if path.stat().st_size > MAX_SOURCE_BYTES:
         raise TabularInputError("TABULAR_SIZE_EXCEEDED", "input file exceeds the compressed/source size limit")
-    source = path.read_bytes()
+    with path.open("rb") as stream:
+        source = stream.read(MAX_SOURCE_BYTES + 1)
+    if len(source) > MAX_SOURCE_BYTES:
+        raise TabularInputError("TABULAR_SIZE_EXCEEDED", "input file exceeds the compressed/source size limit")
+    if expected_sha256 is not None and sha256_bytes(source) != expected_sha256:
+        raise TabularInputError("TABULAR_INPUT_HASH_MISMATCH", "input does not match its declared SHA-256")
+    return source
+
+
+def load_dataframe(path: Path, *, sheet: str | int | None = None, preserve_text: bool = False,
+                   expected_sha256: str | None = None) -> pd.DataFrame:
+    """Read a bounded CSV/XLSX file after format-specific preflight checks."""
+    if path.suffix.lower() not in SUPPORTED_SUFFIXES:
+        raise TabularInputError("TABULAR_FORMAT_UNSUPPORTED", "only CSV and XLSX inputs are supported")
+    return load_dataframe_bytes(read_source_bytes(path, expected_sha256=expected_sha256),
+                                suffix=path.suffix.lower(), sheet=sheet, preserve_text=preserve_text)
+
+
+def load_dataframe_bytes(source: bytes, *, suffix: str, sheet: str | int | None = None,
+                         preserve_text: bool = False) -> pd.DataFrame:
+    if suffix not in SUPPORTED_SUFFIXES:
+        raise TabularInputError("TABULAR_FORMAT_UNSUPPORTED", "only CSV and XLSX inputs are supported")
     if len(source) > MAX_SOURCE_BYTES:
         raise TabularInputError("TABULAR_SIZE_EXCEEDED", "input file exceeds the compressed/source size limit")
 

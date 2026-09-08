@@ -8,7 +8,7 @@ import time
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from .security.hashing import sha256_file
+from .security.hashing import sha256_bytes, sha256_file
 from .security.paths import resolve_in_task
 
 
@@ -69,14 +69,16 @@ def build_provenance(
     source_uri: str | None,
     transformations: list[str],
     retrieved_at: datetime | None = None,
+    contents: bytes | None = None,
 ) -> ProvenanceRecord:
+    """Bind a consumed snapshot when supplied; otherwise describe the current file."""
     safe, relative = _safe_file(path, task_root)
     return ProvenanceRecord(
         source_uri=source_uri,
         retrieved_at=retrieved_at,
         local_path=relative,
-        sha256=sha256_file(safe),
-        bytes=safe.stat().st_size,
+        sha256=sha256_file(safe) if contents is None else sha256_bytes(contents),
+        bytes=safe.stat().st_size if contents is None else len(contents),
         transformations=transformations,
     )
 

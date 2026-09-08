@@ -14,7 +14,8 @@ from pydantic import BaseModel, ValidationError
 
 from ...contracts import ArtifactRecord, WorkerIssue, WorkerRequest, WorkerResponse
 from ...errors import WorkerFailure
-from ...io.tabular import TabularInputError, load_dataframe
+from ...io.tabular import TabularInputError, load_dataframe_bytes, read_source_bytes
+from ...provenance import append_provenance, build_provenance
 from ...security.hashing import sha256_file
 from ...security.paths import resolve_in_task
 from ..delivery.docx_report import build_survey_report
@@ -146,7 +147,8 @@ def run_survey(request: WorkerRequest) -> WorkerResponse:
     task_root = Path(request.task_root).resolve(strict=True)
     input_path = resolve_in_task(task_root, request.inputs[0].path, must_exist=True)
     try:
-        frame = load_dataframe(input_path)
+        contents = read_source_bytes(input_path, expected_sha256=request.inputs[0].sha256)
+        frame = load_dataframe_bytes(contents, suffix=input_path.suffix.lower())
     except TabularInputError as exc:
         raise WorkerFailure(exc.code, "Survey input could not be loaded") from exc
 
@@ -168,6 +170,8 @@ def run_survey(request: WorkerRequest) -> WorkerResponse:
         )
 
     analysis, warnings = _build_analysis(frame, parameters)
+    append_provenance(task_root, build_provenance(input_path, task_root=task_root, source_uri=None,
+                                                transformations=[], contents=contents))
     output_directory = resolve_in_task(task_root, request.output_dir)
     analysis_path = output_directory / "analysis.json"
     report_path = output_directory / "report.docx"

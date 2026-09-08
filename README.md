@@ -75,6 +75,8 @@ corepack pnpm task:new -- --workspace 'D:\29551\数据分析工作区' --date 20
 
 每个任务使用 `input/`、`work/`、`output/`、`try/` 分层，并在 `work/stages/` 中保留阶段运行证据；最终交付与验收分别进入 `output/final/` 和 `output/acceptance/`。
 
+Worker 输入声明 SHA-256 时，质量、统计、计量、企业分析及报告来源均在解析前核验同一份有界字节内容；不匹配时拒绝生成结果。来源账本和报告数值引用绑定实际读取的字节，输入后来改变不会被记作已用于计算的版本。
+
 ## 当前能力
 
 | 阶段 | 当前 operation | 说明 |
@@ -137,6 +139,8 @@ corepack pnpm test:live:headless
 隔离 Web Profile 的全部 Harness 传递依赖从项目 `pnpm-lock.yaml` 锁定；安装优先使用缓存，缺失时从 npm 公共 registry 获取所需包。凭据不进入包管理子进程；pnpm 共享缓存位置以 `corepack pnpm store path` 回读为准。内置 `read/glob/grep` 只允许显式指向任务 `input/doc/work/output` 内的绝对路径，读取输入不依赖尚未创建的工作流计划，Shell 和写操作继续受原门禁约束。盲副本的原始聊天与请求材料放入只读 `input/context`，避免需求文件落在可读范围外；若该路径已被原始输入占用则明确拒绝覆盖。
 
 Web 收尾先等待自有运行进程退出，再分别清理本轮 session、任务数据和 Profile。安全报告记录每项清理结果；任何失败都不能记为运行通过，也不会输出私有归档路径。Codex 回执兼容 UTF-8 BOM，仍须匹配本次 runId。
+
+归档隐私预检也识别文本、路径、Office 单元格与关系属性中的 IPv4/IPv6，包括 XML 实体编码；命中时只返回稳定错误码。该检查不能代替完整隐私审查，带直接标识的原始归档仍不得直接用于模型盲评。
 
 小型全流程夹具位于 `tests/fixtures/live/web-workflow-smoke`，只有合成 CSV 与需求文本。已授权真实测试后，可先用它验证真实模型的五阶段交付链，再进行真实归档盲评：
 

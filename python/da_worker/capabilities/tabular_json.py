@@ -64,7 +64,8 @@ def run_tabular_json_operation(
         raise WorkerFailure(f"{error_prefix}_INPUT_REQUIRED", "Analysis requires exactly one tabular input")
     task_root = Path(request.task_root).resolve(strict=True)
     try:
-        frame = read_tabular_artifact(task_root, request.inputs[0].path).frame
+        frame = read_tabular_artifact(task_root, request.inputs[0].path,
+                                      expected_sha256=request.inputs[0].sha256).frame
     except ArtifactIOError as exc:
         raise WorkerFailure(exc.code, "Analysis input could not be loaded") from exc
     try:

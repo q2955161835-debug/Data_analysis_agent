@@ -474,6 +474,19 @@ test.describe('live Web runner safety boundary', () => {
     })
   })
 
+  test('rejects IP identifiers in archived CSV and encoded Office XML before model setup', async () => {
+    for (const [name, contents] of [
+      ['data.csv', Buffer.from('score,address\n3,192.0.2.12\n')],
+      ['data.xlsx', storedOfficeDocument('xl/sharedStrings.xml', '<t>192&#46;0.2.12</t>')],
+      ['notes.docx', storedOfficeDocument('word/_rels/document.xml.rels', '<Relationship Target="http://[2001:db8::1]/"/>')],
+    ] as const) {
+      const archive = await temporaryArchive()
+      await mkdir(path.join(archive, 'input'))
+      await writeFile(path.join(archive, 'input', name), contents)
+      await expect(inspectArchivedProject(archive)).rejects.toThrow('LIVE_WEB_SOURCE_PII_SUSPECTED')
+    }
+  })
+
   test('waits for the owned Web child close event and reports cleanup timeout instead of silently succeeding', async () => {
     const closed = Object.assign(new EventEmitter(), {
       exitCode: null as number | null,

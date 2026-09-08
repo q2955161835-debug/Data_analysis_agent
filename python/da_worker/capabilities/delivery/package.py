@@ -10,7 +10,7 @@ import pandas as pd
 from ...contracts import WorkerIssue, WorkerRequest, WorkerResponse
 from ...errors import WorkerFailure
 from ...io.artifacts import ArtifactIOError, read_tabular_artifact
-from ...io.tabular import MAX_SOURCE_BYTES
+from ...io.tabular import TabularInputError, read_source_bytes
 from ...provenance import append_provenance, build_provenance
 from ...security.hashing import sha256_bytes, sha256_file
 from ...security.paths import resolve_in_task
@@ -40,6 +40,7 @@ class _LoadedSource:
     payload: dict[str, object] | None
     units: dict[str, str]
     rows: int
+    sha256: str
     row_pointer: str | None = None
 
 
@@ -47,24 +48,21 @@ def _load_source(task_root: Path, relative_path: str, expected_sha256: str | Non
     path = resolve_in_task(task_root, relative_path, must_exist=True)
     if not path.is_file():
         raise WorkerFailure("DELIVERY_SOURCE_FILE_REQUIRED", "Delivery sources must be files")
-    if expected_sha256 is not None and sha256_file(path) != expected_sha256:
-        raise WorkerFailure(
-            "DELIVERY_INPUT_HASH_MISMATCH",
-            "A delivery source does not match its declared SHA-256",
-            details={"path": relative_path},
-        )
     if path.suffix.lower() in {".csv", ".xlsx"}:
         try:
-            artifact = read_tabular_artifact(task_root, relative_path)
+            artifact = read_tabular_artifact(task_root, relative_path, expected_sha256=expected_sha256)
         except ArtifactIOError as exc:
-            raise WorkerFailure(exc.code, "A tabular delivery source could not be read") from exc
-        return _LoadedSource(frame=artifact.frame, payload=None, units={}, rows=len(artifact.frame))
+            code = "DELIVERY_INPUT_HASH_MISMATCH" if exc.code == "TABULAR_INPUT_HASH_MISMATCH" else exc.code
+            raise WorkerFailure(code, "A tabular delivery source could not be read") from exc
+        return _LoadedSource(frame=artifact.frame, payload=None, units={}, rows=len(artifact.frame), sha256=artifact.sha256)
     if path.suffix.lower() != ".json":
         raise WorkerFailure("DELIVERY_SOURCE_FORMAT_UNSUPPORTED", "Delivery sources must be JSON, CSV, or XLSX")
-    if path.stat().st_size > MAX_SOURCE_BYTES:
-        raise WorkerFailure("DELIVERY_SOURCE_SIZE_EXCEEDED", "A JSON delivery source exceeds the source size limit")
     try:
-        payload = json.loads(path.read_text(encoding="utf-8-sig"))
+        contents = read_source_bytes(path, expected_sha256=expected_sha256)
+        payload = json.loads(contents.decode("utf-8-sig"))
+    except TabularInputError as exc:
+        code = "DELIVERY_INPUT_HASH_MISMATCH" if exc.code == "TABULAR_INPUT_HASH_MISMATCH" else "DELIVERY_SOURCE_SIZE_EXCEEDED"
+        raise WorkerFailure(code, "A JSON delivery source could not be read") from exc
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise WorkerFailure("DELIVERY_SOURCE_JSON_INVALID", "A JSON delivery source is invalid") from exc
     if not isinstance(payload, dict):
@@ -87,9 +85,10 @@ def _load_source(task_root: Path, relative_path: str, expected_sha256: str | Non
         frame = pd.DataFrame(raw_rows)
     append_provenance(
         task_root,
-        build_provenance(path, task_root=task_root, source_uri=None, transformations=[]),
+        build_provenance(path, task_root=task_root, source_uri=None, transformations=[], contents=contents),
     )
-    return _LoadedSource(frame=frame, payload=payload, units=units, rows=0 if frame is None else len(frame), row_pointer=row_pointer)
+    return _LoadedSource(frame=frame, payload=payload, units=units, rows=0 if frame is None else len(frame),
+                         sha256=sha256_bytes(contents), row_pointer=row_pointer)
 
 
 def _material(section: DeliverySection, sources: dict[str, _LoadedSource]) -> DeliveryMaterial:
@@ -173,7 +172,7 @@ def _claim_map(
 ) -> list[dict[str, object]]:
     claims: list[dict[str, object]] = []
     for source_path, source in sorted(loaded.items()):
-        source_hash = sha256_file(resolve_in_task(task_root, source_path, must_exist=True))
+        source_hash = source.sha256
         if source.payload is not None:
             for field, value in sorted(source.payload.items()):
                 if field in {"rows", "units"} or not isinstance(value, (str, int, float, bool)):

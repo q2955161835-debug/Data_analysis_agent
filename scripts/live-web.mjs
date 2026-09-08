@@ -7,6 +7,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { inflateRawSync } from 'node:zlib'
 
 import { compatibilityChildEnvironment } from './compat-environment.mjs'
+import { officeXmlPrivacyCode, sourceCredentialOrPiiCode } from './live-web-privacy.mjs'
 import { assertWebRunCleanup, createWebRunFinalizer, safeWebRunLimits } from './live-web-cleanup.mjs'
 import { classifyNewSessionOwnership, cleanupOwnedSessions, readOwnedSessions, snapshotSessionPaths } from './live-headless.mjs'
 
@@ -173,21 +174,6 @@ export async function sourceManifest(root, deadline) {
 }
 
 
-function sourceCredentialOrPiiCode(text) {
-  if (/-----BEGIN(?: [A-Z]+)? PRIVATE KEY-----/iu.test(text)
-    || /(?:DEEPSEEK|OPENAI|API)[_ -]?KEY\s*[:=]/iu.test(text)
-    || /authorization\s*:\s*bearer\s+\S+/iu.test(text)
-    || /\b(?:sk|ds)-[A-Za-z0-9_-]{12,}\b/u.test(text)
-    || /(?:^|[^A-Za-z0-9])(?:[A-Za-z0-9]+[_-])?(?:password|token|secret)\s*[:=]\s*["']?(?!(?:example|placeholder|sentinel|test)\b|[$<])[^\s"'`,;#]{8,}/iu.test(text)) {
-    return 'LIVE_WEB_SOURCE_CREDENTIALS_DETECTED'
-  }
-  if (/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/iu.test(text)
-    || /(?<!\d)1[3-9]\d{9}(?!\d)/u.test(text)
-    || /(?<!\d)\d{17}[\dXx](?!\d)/u.test(text)) return 'LIVE_WEB_SOURCE_PII_SUSPECTED'
-  return undefined
-}
-
-
 function officeXmlContents(archive, deadline) {
   assertSourceBudget(deadline)
   let end = -1
@@ -276,7 +262,7 @@ export async function inspectArchivedProject(root, deadline) {
     if (code !== undefined) fail(code)
     if (isOfficeDocument(file.relative)) {
       for (const xml of officeXmlContents(bytes, deadline)) {
-        const officeCode = sourceCredentialOrPiiCode(xml.toString('utf8'))
+        const officeCode = officeXmlPrivacyCode(xml.toString('utf8'))
         if (officeCode !== undefined) fail(officeCode)
       }
     }

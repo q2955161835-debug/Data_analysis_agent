@@ -34,7 +34,7 @@ def _inputs(request: WorkerRequest, count: int) -> list[pd.DataFrame]:
         raise WorkerFailure("ENTERPRISE_INPUT_COUNT_INVALID", f"Enterprise operation requires exactly {count} tabular inputs")
     task_root = Path(request.task_root).resolve(strict=True)
     try:
-        return [read_tabular_artifact(task_root, item.path).frame for item in request.inputs]
+        return [read_tabular_artifact(task_root, item.path, expected_sha256=item.sha256).frame for item in request.inputs]
     except ArtifactIOError as exc:
         raise WorkerFailure(exc.code, "Enterprise input could not be loaded") from exc
 

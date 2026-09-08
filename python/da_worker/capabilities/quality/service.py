@@ -33,7 +33,8 @@ def _input_frame(request: WorkerRequest, *, sheet: str | int | None, preserve_te
         raise WorkerFailure("QUALITY_INPUT_REQUIRED", "Quality operations require exactly one tabular input")
     task_root = Path(request.task_root).resolve(strict=True)
     try:
-        return read_tabular_artifact(task_root, request.inputs[0].path, sheet=sheet, preserve_text=preserve_text)
+        return read_tabular_artifact(task_root, request.inputs[0].path, sheet=sheet, preserve_text=preserve_text,
+                                     expected_sha256=request.inputs[0].sha256)
     except ArtifactIOError as exc:
         raise WorkerFailure(exc.code, "Quality input could not be loaded") from exc
 

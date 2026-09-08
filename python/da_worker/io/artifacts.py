@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import csv
 from dataclasses import dataclass
-from io import BytesIO, StringIO
+from io import StringIO
 import json
 import os
 from pathlib import Path
@@ -14,7 +14,8 @@ from pydantic import ValidationError
 from ..capabilities.quality.contracts import FieldSpec
 from ..provenance import append_provenance, build_provenance
 from ..security.paths import resolve_in_task
-from .tabular import MAX_SOURCE_BYTES, TabularInputError, load_dataframe
+from ..security.hashing import sha256_bytes
+from .tabular import TabularInputError, load_dataframe_bytes, read_source_bytes
 
 
 class ArtifactIOError(ValueError):
@@ -28,15 +29,7 @@ class TabularArtifact:
     frame: pd.DataFrame
     relative_path: str
     encoding: str | None
-
-
-def _read_bounded(path: Path) -> bytes:
-    if path.stat().st_size > MAX_SOURCE_BYTES:
-        raise ArtifactIOError("TABULAR_SIZE_EXCEEDED", "input exceeds the source size limit")
-    contents = path.read_bytes()
-    if len(contents) > MAX_SOURCE_BYTES:
-        raise ArtifactIOError("TABULAR_SIZE_EXCEEDED", "input exceeds the source size limit")
-    return contents
+    sha256: str
 
 
 def _decode_csv(contents: bytes) -> tuple[str, str]:
@@ -65,8 +58,8 @@ def _validate_columns(columns: list[object]) -> list[str]:
     return names
 
 
-def _read_csv(path: Path) -> tuple[pd.DataFrame, str]:
-    text, encoding = _decode_csv(_read_bounded(path))
+def _read_csv(contents: bytes) -> tuple[pd.DataFrame, str]:
+    text, encoding = _decode_csv(contents)
     try:
         header = next(csv.reader(StringIO(text)))
     except (StopIteration, csv.Error) as exc:
@@ -93,24 +86,29 @@ def read_tabular_artifact(
     *,
     sheet: str | int | None = None,
     preserve_text: bool = False,
+    expected_sha256: str | None = None,
 ) -> TabularArtifact:
     path = resolve_in_task(task_root, relative_path, must_exist=True)
     if not path.is_file():
         raise ArtifactIOError("ARTIFACT_FILE_REQUIRED", "tabular artifact must be a file")
     suffix = path.suffix.lower()
+    if suffix not in {".csv", ".xlsx"}:
+        raise ArtifactIOError("TABULAR_FORMAT_UNSUPPORTED", "only CSV and XLSX inputs are supported")
+    try:
+        contents = read_source_bytes(path, expected_sha256=expected_sha256)
+    except TabularInputError as exc:
+        raise ArtifactIOError(exc.code, str(exc)) from exc
     if suffix == ".csv":
         if sheet is not None:
             raise ArtifactIOError("TABULAR_SHEET_UNSUPPORTED", "CSV inputs do not have worksheets")
-        frame, encoding = _read_csv(path)
-    elif suffix == ".xlsx":
+        frame, encoding = _read_csv(contents)
+    else:
         try:
-            frame = load_dataframe(path, sheet=sheet, preserve_text=preserve_text)
+            frame = load_dataframe_bytes(contents, suffix=suffix, sheet=sheet, preserve_text=preserve_text)
         except TabularInputError as exc:
             raise ArtifactIOError(exc.code, str(exc)) from exc
         frame.columns = _validate_columns(list(frame.columns))
         encoding = None
-    else:
-        raise ArtifactIOError("TABULAR_FORMAT_UNSUPPORTED", "only CSV and XLSX inputs are supported")
     append_provenance(
         task_root,
         build_provenance(
@@ -118,9 +116,11 @@ def read_tabular_artifact(
             task_root=task_root,
             source_uri=None,
             transformations=[],
+            contents=contents,
         ),
     )
-    return TabularArtifact(frame=frame, relative_path=relative_path.replace("\\", "/"), encoding=encoding)
+    return TabularArtifact(frame=frame, relative_path=relative_path.replace("\\", "/"),
+                           encoding=encoding, sha256=sha256_bytes(contents))
 
 
 def load_field_dictionary(task_root: Path, relative_path: str) -> list[FieldSpec]:
