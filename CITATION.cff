@@ -1,0 +1,25 @@
+cff-version: 1.2.0
+message: "If you use Data Analysis Agent in research, please cite this repository."
+title: "Data Analysis Agent"
+type: software
+version: 0.2.0
+license: PolyForm-Noncommercial-1.0.0
+authors:
+  - name: "q2955161835-debug"
+abstract: >-
+  A local-first professional data analysis agent built on DeepSeek Harness,
+  focused on academic and empirical research with governed business analytics,
+  source provenance, adaptive workflows, independent validation, and
+  multi-format delivery.
+repository-code: "https://github.com/q2955161835-debug/Data_analysis_agent"
+url: "https://github.com/q2955161835-debug/Data_analysis_agent"
+keywords:
+  - data analysis
+  - academic research
+  - empirical analysis
+  - statistics
+  - econometrics
+  - survey analysis
+  - business analytics
+  - data provenance
+  - DeepSeek Harness

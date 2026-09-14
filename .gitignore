@@ -16,9 +16,7 @@ node_modules/
 .next/
 dist/
 out/
-
-# Tauri / Rust
-apps/desktop/src-tauri/target/
+*.tsbuildinfo
 
 # 数据与密钥（用户数据禁止入库）
 data/
@@ -32,6 +30,18 @@ secrets/
 Thumbs.db
 
 # 临时
+try/tmp/
+try/待清理/
+try/e2e-offline-adaptive-workflow-*/
 try/*.tmp
+try/compat/*
+!try/compat/README.md
+try/live-headless/
+try/live-real-project/
+try/live-web/
+try/live-artifacts/
+task-3-report.md
 *.log
 .worktrees/
+.dsh/
+*.tgz

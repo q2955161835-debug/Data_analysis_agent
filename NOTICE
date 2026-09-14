@@ -1,0 +1,14 @@
+Data Analysis Agent
+Copyright 2026 q2955161835-debug and contributors.
+
+Required Notice: Copyright 2026 q2955161835-debug
+https://github.com/q2955161835-debug/Data_analysis_agent
+
+First-party material in this version is offered under the license in LICENSE,
+except material carrying a separate license notice. Earlier Apache-2.0 and MIT
+grants remain applicable to the versions and material they covered.
+
+DeepSeek Harness and Cordis are upstream projects, not implementations authored
+by this project. Third-party dependencies retain their own licenses and notices.
+DA Sans SC is derived from Noto Sans SC and remains under SIL OFL-1.1; see
+python/da_worker/assets/fonts/OFL.txt and the accompanying provenance file.

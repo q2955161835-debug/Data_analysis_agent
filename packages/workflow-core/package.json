@@ -1,0 +1,25 @@
+{
+  "name": "@data-analysis-agent/workflow-core",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@data-analysis-agent/contracts": "workspace:*",
+    "@data-analysis-agent/harness-adapter": "workspace:*",
+    "@data-analysis-agent/workspace": "workspace:*"
+  },
+  "devDependencies": {
+    "typescript": "^6.0.3"
+  },
+  "license": "PolyForm-Noncommercial-1.0.0"
+}

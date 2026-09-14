@@ -1,0 +1,4 @@
+*.sh text eol=lf
+*.yml text eol=lf
+python/da_worker/assets/fonts/*.txt text eol=lf
+python/da_worker/assets/fonts/*.json text eol=lf

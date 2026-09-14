@@ -1,0 +1,17 @@
+{
+  "name": "data-analysis-profile-installation",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@data-analysis-agent/profile": "file:./data-analysis-profile-__VERSION__.tgz"
+  },
+  "dsh": {
+    "profile": {
+      "bundles": [
+        "@deepseek-ai/dsh-base",
+        "@deepseek-ai/dsh-headless",
+        "@data-analysis-agent/profile"
+      ]
+    }
+  }
+}

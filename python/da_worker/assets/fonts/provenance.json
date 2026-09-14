@@ -1,0 +1,20 @@
+{
+  "name": "DA Sans SC Regular",
+  "version": "2.004-regular.1",
+  "license": "OFL-1.1",
+  "sourceName": "Noto Sans SC",
+  "sourceVersion": "Sans2.004",
+  "sourceCommit": "523d033d6cb47f4a80c58a35753646f5c3608a78",
+  "sourceUrl": "https://raw.githubusercontent.com/notofonts/noto-cjk/523d033d6cb47f4a80c58a35753646f5c3608a78/Sans/Variable/TTF/Subset/NotoSansSC-VF.ttf",
+  "licenseUrl": "https://raw.githubusercontent.com/notofonts/noto-cjk/523d033d6cb47f4a80c58a35753646f5c3608a78/LICENSE",
+  "sourceSha256": "d68bafcb48a2707749396aa12bbbd833cb70401f3a9a689fd2902c7e0d295964",
+  "sourceLicenseSha256": "6a73f9541c2de74158c0e7cf6b0a58ef774f5a780bf191f2d7ec9cc53efe2bf2",
+  "file": "DA-Sans-SC-Regular.ttf",
+  "sha256": "e899ee2a7e7027d91645d19aeea9c962160ab966a43e0989a7b30653b0f3be1d",
+  "bytes": 10596304,
+  "fontTools": "4.63.0",
+  "axes": {
+    "wght": 400
+  },
+  "changes": "Static TrueType instance; family renamed DA Sans SC; upstream glyph coverage and timestamps retained."
+}

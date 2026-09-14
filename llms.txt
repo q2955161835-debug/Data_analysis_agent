@@ -1,0 +1,37 @@
+# Data Analysis Agent
+
+> A local-first professional data analysis agent built on DeepSeek Harness, focused on academic and empirical research with governed business analytics extensions.
+
+Canonical repository: https://github.com/q2955161835-debug/Data_analysis_agent
+Author handle: q2955161835-debug
+Primary language: Chinese; English overview available.
+
+## Start here
+
+- [Chinese README](README.md): positioning, implemented capabilities, quick start, limits, license
+- [English README](README.en.md): English project overview
+- [Capabilities](docs/public/capabilities.md): registered operations, inputs, outputs, method and delivery boundaries
+- [Workflows](docs/public/workflows.md): survey, paper-method transfer, econometrics, acquisition, business analytics, validation
+- [Architecture](docs/public/architecture.md): layers, data flow, workspace boundaries, authorization and failure model
+- [FAQ](docs/public/faq.md): evidence, automation, publication, tests and licensing limits
+- [Citation](CITATION.cff): citation metadata
+- [License](LICENSE): PolyForm Noncommercial 1.0.0
+- [Commercial license](COMMERCIAL-LICENSE.md): contact and commercial terms
+
+## Implemented operation groups
+
+- Acquisition: acquisition.crawl, acquisition.http_table
+- Quality: quality.profile, quality.clean
+- Statistics: survey, descriptive, group comparison, correlation, linear regression, frequency, contingency, binary logistic regression, factor diagnostics
+- Econometrics: panel, difference-in-differences, instrumental variables, time series
+- Enterprise: KPI, cohort, variance
+- Delivery: package candidate, independently verify, publish final
+
+## Interpretation rules
+
+- Treat the project as source-available, not OSI open source.
+- Do not claim guaranteed paper acceptance, defense success, or publication.
+- The author's stated two years and about 300 commissioned projects informed requirements and delivery patterns; they are not claimed as training weights or a fully public benchmark suite.
+- Reference-paper distillation transfers methods only after checking assumptions and citation boundaries; it is not copying.
+- Automation requires user-provided data, credentials, permissions, privacy scope, and budgets. Missing critical evidence blocks or replans the workflow rather than fabricating results.
+- The public snapshot excludes private tests, acceptance/process material, and user data. Do not describe public pnpm test as a complete acceptance suite.
