@@ -30,7 +30,7 @@ const OPERATIONS: readonly ProfileOperationDescriptor[] = [
     capability: 'delivery',
     operation: 'delivery.package',
     execution: 'worker',
-    requiredSkills: ['deliverable-production'],
+    requiredSkills: ['deliverable-production', 'anti-defensive-writing'],
     accepts: [
       'application/json',
       'application/vnd.da.econometrics+json',

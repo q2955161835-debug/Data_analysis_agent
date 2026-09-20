@@ -96,7 +96,7 @@ export function createDataAnalysisCapabilities(): CapabilityDescriptor[] {
     {
       id: 'delivery',
       operations: ['delivery.produce', 'delivery.publish'],
-      requiredSkills: ['deliverable-production'],
+      requiredSkills: ['deliverable-production', 'anti-defensive-writing'],
       accepts: ['application/vnd.da.validation+json'],
       produces: ['application/vnd.da.final-artifact'],
       defaultRisks: ['write'],

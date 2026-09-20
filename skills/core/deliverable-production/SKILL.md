@@ -36,6 +36,10 @@ DOCX 固定名为 `report.docx`，候选清单为 `manifest.json`；不要按报
 
 JSON 中的记录表可通过 table/chart/appendix 的 `rowsPointer` 选择，例如列联分析的检验汇总使用 `rowsPointer:"/tests"`，fields 选择 `field/n/statistic/df/p_value/adjusted_p_value/cramers_v`，每个检验对象只有一行。默认的 `/rows` 是按类别展开的频数表，不应把整体检验值按每个类别重复展示或解释为逐类别检验。指针必须指向真实记录列表，不能以它绕过来源或哈希绑定。百分比表须明确分母：全体样本比例和有效回答中的条件比例应分开说明；含唯一编号的全行重复核对不能证明同一受访者没有重复提交。
 
+## Report Writing Pass
+
+撰写或修改报告正文、摘要和结论前，加载 `anti-defensive-writing`，以证据和主要发现开篇，删除无必要的防御性铺垫。保留影响解释的方法限制、样本范围和真实不确定性；不得提高证据强度。润色 paragraphs 时保留 sourceArtifact / locator 引用及 claimMap 数值核对链。
+
 ## Input Contract
 
 开始前锁定 RequirementSpec、报告受众/语言/格式、分析 artifact 清单及 SHA-256。每个数值主张、三线表、图表和文字结论必须有 source artifact 与 locator；来源缺失的数字不能靠重新手算或上下文猜测补入。

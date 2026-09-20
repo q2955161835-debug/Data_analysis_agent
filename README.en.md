@@ -46,7 +46,7 @@ Automation requires credentials, data, allowed paths and sources, privacy bounda
 
 `survey.analyze` remains as a compatibility alias. See the [capability reference](docs/public/capabilities.md) for inputs, outputs, and method boundaries.
 
-The project includes 13 core Skills covering workspace lifecycle, requirement planning, adaptive replanning, user communication, paper distillation, quality and provenance, collection governance, web collection, statistics, econometrics, enterprise analytics, artifact production, and delivery validation. The runtime discovers metadata first, loads full instructions only for an approved stage, and records the activated version and content hash.
+The project includes 14 core Skills covering workspace lifecycle, requirement planning, adaptive replanning, user communication, paper distillation, quality and provenance, collection governance, web collection, statistics, econometrics, enterprise analytics, artifact production, direct evidence-calibrated report writing, and delivery validation. The runtime discovers metadata first, loads full instructions only for an approved stage, and records the activated version and content hash.
 
 
 ## Quick start for the development snapshot

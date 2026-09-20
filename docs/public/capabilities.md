@@ -73,9 +73,9 @@ Worker 每次读取一个 `WorkerRequest`，包括 `schemaVersion`、`taskRoot`�
 
 输入和输出路径必须留在 task root 内；Pydantic 参数模型拒绝未知字段。XLSX 在完整解析前经过 ZIP、关系、维度和单元格预算检查。
 
-## 13 个核心 Skills
+## 14 个核心 Skills
 
-`task-workspace`、`requirement-plan`、`adaptive-analysis-workflow`、`data-analysis-customer-service`、`reference-paper-distillation`、`data-quality-provenance`、`workspace-scraping`、`web-scraping`、`statistical-analysis`、`econometrics-analysis`、`enterprise-analysis`、`deliverable-production`、`delivery-validation`。
+`task-workspace`、`requirement-plan`、`adaptive-analysis-workflow`、`data-analysis-customer-service`、`reference-paper-distillation`、`data-quality-provenance`、`workspace-scraping`、`web-scraping`、`statistical-analysis`、`econometrics-analysis`、`enterprise-analysis`、`deliverable-production`、`anti-defensive-writing`、`delivery-validation`。
 
 Skills 提供方法与边界，Tools/Worker 提供受控执行与可复算产物。Skill 本身不会扩大数据、网络或写入权限。
 

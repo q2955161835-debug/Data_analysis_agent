@@ -21,6 +21,7 @@ export const CORE_SKILL_NAMES = [
   'econometrics-analysis',
   'enterprise-analysis',
   'deliverable-production',
+  'anti-defensive-writing',
   'delivery-validation',
 ] as const
 

@@ -183,6 +183,17 @@
         "write",
         "external_code"
       ]
+    },
+    {
+      "name": "anti-defensive-writing",
+      "version": "1.0.0",
+      "source": "adapted",
+      "sourceUrl": "https://github.com/Kiterlin/anti-defensive-writing/blob/53c8817184d71aefb2247145c41a343c78d21c9a/skill/anti-defensive-writing/SKILL.md",
+      "license": "MIT",
+      "requiredTools": [],
+      "riskClasses": [
+        "read"
+      ]
     }
   ]
 }
