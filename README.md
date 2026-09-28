@@ -61,6 +61,8 @@ RequirementSpec → 版本化计划 → 数据采集/质量核验
 
 环境要求：Node.js `>=22.19.0`、通过 Corepack 使用 pnpm `10.23.0`、Python `>=3.11`，以及本地 DeepSeek Harness 运行环境。真实模型调用需要用户自己的凭据。
 
+当前快照锁定 DeepSeek Harness `0.1.7-rc.2` 和 Cordis `4.0.4`，默认模型为 `deepseek-official/deepseek-flash`。DeepSeek Provider 使用 Messages API；自定义 `DEEPSEEK_BASE_URL` 必须支持该协议，留空使用官方默认地址。升级已有安装时，需同步更新对应 Profile 的依赖，不能只更新全局 CLI。
+
 ```powershell
 corepack pnpm install --frozen-lockfile
 python -m venv .venv

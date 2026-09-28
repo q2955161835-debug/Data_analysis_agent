@@ -147,7 +147,7 @@ def create_default_registry() -> OperationRegistry:
                 "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                 "image/png",
             ),
-            required_skills=("deliverable-production",),
+            required_skills=("deliverable-production", "anti-defensive-writing"),
             default_risks=("external_code", "read", "write"),
             handler=_lazy_handler("da_worker.capabilities.delivery.package", "run_delivery_package"),
         )

@@ -2,6 +2,7 @@ import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import {
   DeepSeekAdapter,
+  catalogModelInfo,
   PUBLIC_BASE_URL,
   resolveAdapterOptions,
 } from '@deepseek-ai/dsh-llm-deepseek'
@@ -104,7 +105,6 @@ export async function probeDeepSeekConnection(opts: DeepSeekProbeOptions): Promi
   const timeoutMs = bounded(opts.timeoutMs, MAX_PROBE_TIMEOUT_MS)
   const maxTokens = bounded(opts.maxTokens, MAX_PROBE_TOKENS)
   const connection = resolveAdapterOptions({
-    apiKeyEnv: 'DEEPSEEK_API_KEY',
     baseURL: process.env.DEEPSEEK_BASE_URL?.trim() || PUBLIC_BASE_URL,
     maxTokens,
     streamIdleTimeoutMs: timeoutMs,
@@ -112,11 +112,12 @@ export async function probeDeepSeekConnection(opts: DeepSeekProbeOptions): Promi
   })
   const adapterConfiguration = {
     options: () => connection,
-    resolveApiKey: async () => {
+    resolveAuth: async () => {
       const key = await resolveDeepSeekKey(opts.ctx)
       if (key === undefined) throw new Error('MISSING_CREDENTIAL')
-      return key
+      return { headers: { 'x-api-key': key } }
     },
+    discoverModels: async (provider: string) => connection.models.map(model => catalogModelInfo(provider, model)),
     resolveUserId: () => 'data-analysis-preflight' as never,
     // Newer Harness adapters require the same empty extension hook used by
     // their official plugin when no request-extension service is registered.
@@ -126,7 +127,7 @@ export async function probeDeepSeekConnection(opts: DeepSeekProbeOptions): Promi
 
   try {
     const models = await adapter.listModels(DEEPSEEK_PROVIDER)
-    const model = models.find(candidate => candidate.id === 'deepseek-v4-flash')?.id ?? models[0]?.id
+    const model = models.find(candidate => candidate.id === 'deepseek-flash')?.id ?? models[0]?.id
     if (model === undefined) return { ok: false }
 
     const startedAt = performance.now()

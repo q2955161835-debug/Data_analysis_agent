@@ -53,6 +53,8 @@ The project includes 14 core Skills covering workspace lifecycle, requirement pl
 
 Requirements: Node.js `>=22.19.0`, pnpm `10.23.0` through Corepack, Python `>=3.11`, a local DeepSeek Harness environment, and user-provided credentials for live model calls.
 
+This snapshot pins DeepSeek Harness `0.1.7-rc.2` and Cordis `4.0.4`, with `deepseek-official/deepseek-flash` as its default model. The DeepSeek provider uses the Messages API. Custom `DEEPSEEK_BASE_URL` endpoints must support that protocol; leave it empty to use the official default. Existing installations also need their Profile dependencies updated when upgrading the CLI.
+
 ```powershell
 corepack pnpm install --frozen-lockfile
 python -m venv .venv
